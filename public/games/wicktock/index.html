@@ -1,0 +1,2036 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Wicktock</title>
+<meta name="description" content="Wicktock is a pixel art puzzle platformer about a lamplighter in a town where time has stopped. Time only moves inside the light of your lantern: open it and rain falls, lifts run and moths wake; shut it and everything hangs still, so water can be walked on and falling weights become steps. Twelve levels arranged as the hours of a clock, sixty hidden minutes to find, and music that stops, starts and runs backward with the lantern. Plays with keyboard, gamepad or touch.">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#05060f;overflow:hidden;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+#wrap{position:fixed;inset:0;display:flex;flex-direction:column}
+#stage{flex:1;min-height:0;display:grid;place-items:center}
+#game{display:block;touch-action:manipulation;outline:0}
+#pad{display:none}
+.touch #pad{display:block;position:fixed;inset:auto 0 0 0;height:min(46vh,210px);pointer-events:none;touch-action:none}
+.touch #wrap{padding-bottom:0}
+.tb,.stick{position:absolute;pointer-events:auto;touch-action:none}
+.tb{width:70px;height:70px;display:grid;place-items:center;align-content:center;gap:2px;background:#171122cc;box-shadow:inset 0 0 0 3px #7f5840,inset 0 -6px 0 3px #3b2834;clip-path:polygon(12% 0,88% 0,100% 12%,100% 88%,88% 100%,12% 100%,0 88%,0 12%)}
+.tb.on{background:#7f5840;transform:translateY(2px)}
+.tb canvas{height:32px;image-rendering:pixelated}
+.tb span{font:600 11px/1 ui-monospace,monospace;color:#f7e8c4}
+.tb.j{right:14px;bottom:16px}.tb.s{right:94px;bottom:30px}.tb.t{right:14px;bottom:96px}.tb.w{right:94px;bottom:110px}
+.stick{left:12px;bottom:16px;width:150px;height:82px}
+.stick i{position:absolute;inset:16px 4px;background:#171122cc;box-shadow:inset 0 0 0 3px #7f5840;clip-path:polygon(6% 0,94% 0,100% 18%,100% 82%,94% 100%,6% 100%,0 82%,0 18%)}
+.ar{position:absolute;top:50%;margin-top:-14px;pointer-events:none}.ar canvas{height:28px;image-rendering:pixelated;display:block}.ar span{display:none}.ar0{left:14px}.ar1{right:14px;transform:scaleX(-1)}
+.stick b{position:absolute;left:50%;top:50%;width:52px;height:52px;margin:-26px;background:#d3a75c;box-shadow:inset 0 0 0 4px #7f5840,inset 0 5px 0 4px #f7e8c4;clip-path:polygon(16% 0,84% 0,100% 16%,100% 84%,84% 100%,16% 100%,0 84%,0 16%)}
+#turn{display:none;font:600 14px/1.5 ui-monospace,monospace;color:#d3a75c;text-align:center;position:fixed;inset:calc(24px + 56.25vw + 22px) 20px auto}
+@media (orientation:portrait){.touch #turn{display:block}.touch #stage{place-items:start center;padding-top:24px}.touch #pad{height:44vh;bottom:5vh}}
+</style>
+</head>
+<body>
+<div id="wrap"><main id="stage"><canvas id="game" width="384" height="216" tabindex="0" aria-label="Wicktock, a pixel art puzzle platformer. Arrow keys move, Space jumps, X opens and shuts the lantern."></canvas></main></div>
+<p id="turn">Turn your phone sideways for a bigger lantern.</p>
+<div id="pad"></div>
+<script>
+'use strict';
+/* ───────────────────────────── WICKTOCK ─────────────────────────────
+   Time only moves where your lantern shines.
+
+   Everything on screen is drawn by a small software renderer that works
+   in palette indices, not colours. Each index has a "frozen" ramp, a
+   "lamplit" ramp and a "rewound" ramp, and the light map decides which
+   one is shown. The same line-of-sight test that lights a pixel is the
+   one that lets time pass there, so what you see is always the rule.
+   ──────────────────────────────────────────────────────────────────── */
+const W = 384, H = 216, T = 8, DT = 1 / 60;
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const lerp = (a, b, t) => a + (b - a) * t;
+const TAU = Math.PI * 2;
+function hash(x, y = 0, s = 0) {
+  let h = (Math.imul(x | 0, 374761393) + Math.imul(y | 0, 668265263) + Math.imul(s | 0, 1442695041)) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  h = Math.imul(h ^ (h >>> 15), 1911520717);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+function RNG(seed) {
+  let s = seed | 0 || 1;
+  return () => { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; return (s >>> 0) / 4294967296; };
+}
+const vnoise = (x, s) => { const i = Math.floor(x), f = x - i, u = f * f * (3 - 2 * f); return lerp(hash(i, 7, s), hash(i + 1, 7, s), u); };
+const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(v => (v + .5) / 16);
+const dith = (x, y) => BAYER[((y & 3) << 2) | (x & 3)];
+
+/* ───────── palette: every colour knows how it looks frozen, lit and rewound ───────── */
+const PAL = [[0, 0, 0]], KIND = ['fg'], C = {};
+function defc(name, hexes, kind = 'fg') {
+  hexes.split(' ').forEach((h, i) => {
+    C[name + i] = PAL.length;
+    PAL.push([parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)]);
+    KIND.push(kind);
+  });
+}
+defc('ink', '100c1a 1d1830');
+defc('br', '2b2233 47344b 6d4c5b 97716f c49c88');          // rain-dark brick
+defc('rf', '3a1f2e 702f38 a94d3c d87c4c f3b471');          // terracotta
+defc('gs', '1c2829 33484a 587069 8a9c8a c0caac');          // garden stone
+defc('lf', '142c29 22543d 42864a 82b856 d2e283');          // leaf
+defc('wd', '2a1a20 4c2d2c 7a4a30 ad733f dba963');          // timber
+defc('ir', '1a1b29 32354a 565c73 8991a5 c4ccd2');          // iron
+defc('bs', '3d2420 7c4a2a bb7e33 eab94f fff0ae');          // brass
+defc('ct', '181c48 28469c 3f74cf 86b8f0');                 // coat
+defc('sc', '6d1730 b9283b ea4f3c ff9464');                 // scarf
+defc('sk', '8a4a4a d18b6b f4c79a ffeccb');                 // skin
+defc('wt', '10233c 1b4469 2f7a9f 69bccb d4f7ea');          // water
+defc('pt', '5a1d4a a83a6d ec7590 ffc2b2');                 // petal
+defc('mo', '2a212d 5b4b53 998476 d8c5a3 faf0d8');          // moth
+defc('sh', '05040c 120d26 2b2050', 'emi');                 // shade
+defc('ba', '1a1528 2a2138 40304a 5c4559 7d6068', 'bw');    // back wall: town
+defc('bb', '101d20 1a2f31 2b4744 446459 6a8a72', 'bw');    // back wall: garden
+defc('bc', '1a1220 2b1c28 42292d 5f3d36 84593f', 'bw');    // back wall: tower
+defc('gl', '1f3a4a 35607a 6c9fb0 b9dcd8', 'bw');           // glass
+defc('sky', '070812 0b0e1e 10162c 17203d 20304f 2f4766 476a84 7a9fa8', 'sky');
+defc('far', '0a0d1b 0f1528 243557 4f719a', 'sky');
+defc('moon', 'dfeee2 b4d0cf 86a9b4 5f8399', 'emi');
+defc('fl', 'fffbe0 ffdd63 ffa033 de4e2c', 'emi');          // gold flame
+defc('vi', 'fbeeff d09cff 8455e8 482da6', 'emi');          // violet flame
+defc('co', 'eef9f4 a3cee0 5583b0 2c4678', 'emi');          // cold sparks
+defc('ui', 'f7e8c4 d3a75c 7f5840 3b2834 171122', 'emi');   // lettering
+defc('ey', 'ff5a3c ffd0a0', 'emi');
+
+/* light codes: 0-3 frozen, 4-8 gold 1-5, 9-13 violet 1-5 */
+const LUT = new Uint32Array(16 * 256);
+const COLD = {
+  1: ['05060f', '0c1025', '151d40', '22335e', '365682', '5b87aa', '98c1cf', 'dcf2ea'],
+  2: ['040a0f', '081720', '0f2834', '1a4149', '2f6466', '569187', '96c4aa', 'def4d9'],
+  3: ['070510', '110d25', '1f1940', '342b5f', '534782', '7f70a8', 'b5a5c8', 'ece2ea'],
+  4: ['1a1024', '3a2140', '6b3a57', 'a65a62', 'd98a6c', 'f3b984', 'fbdfae', 'fff8e0'],  // dawn
+};
+for (const k in COLD) COLD[k] = COLD[k].map(h => [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)]);
+const luma = c => (c[0] * .3 + c[1] * .56 + c[2] * .14) / 255;
+function coldRamp(g, L) {
+  const p = clamp(L, 0, 1) * 7, i = Math.min(6, p | 0), f = p - i, a = COLD[g][i], b = COLD[g][i + 1];
+  return [lerp(a[0], b[0], f), lerp(a[1], b[1], f), lerp(a[2], b[2], f)];
+}
+const pack = (r, g, b) => (255 << 24 | clamp(b | 0, 0, 255) << 16 | clamp(g | 0, 0, 255) << 8 | clamp(r | 0, 0, 255)) >>> 0;
+const GOLD = [[.62, .38, .40, 16, 6, 16], [.84, .56, .46, 18, 9, 10], [1, .74, .52, 16, 8, 2], [1.12, .93, .66, 14, 9, 0], [1.2, 1.08, .82, 22, 16, 4]];
+const VIOL = [[.36, .26, .60, 14, 6, 30], [.52, .38, .82, 18, 8, 34], [.72, .56, 1.08, 20, 10, 34], [.92, .78, 1.24, 20, 14, 34], [1.06, .98, 1.32, 26, 20, 40]];
+const COLDK = [.64, .95, 1.15, 1.36];
+const SUN = [[255, 246, 206], [255, 226, 150], [250, 178, 108], [236, 138, 98]];
+/* dawn 0..1 lets the last scene thaw the whole palette */
+function buildLUT(act, dawn = 0) {
+  for (let i = 0; i < PAL.length; i++) {
+    const c = PAL[i], k = KIND[i], L = Math.pow(luma(c), .82);
+    for (let v = 0; v < 14; v++) {
+      let r, g, b;
+      if (k === 'emi') { [r, g, b] = c; const m = i - C.moon0; if (dawn > 0 && m >= 0 && m < 4) { const u = SUN[m]; r = lerp(r, u[0], dawn); g = lerp(g, u[1], dawn); b = lerp(b, u[2], dawn); } }
+      else if (v < 4) {
+        const kk = k === 'sky' ? [.86, 1, 1.08, 1.2][v] : k === 'bw' ? COLDK[v] * .78 : COLDK[v];
+        const q = k === 'sky' ? coldRamp(act, Math.pow(luma(c), .62) * kk * .74) : coldRamp(act, L * kk);
+        const m = k === 'sky' ? .12 : .16;
+        r = lerp(q[0], c[0] * kk * .8, m); g = lerp(q[1], c[1] * kk * .8, m); b = lerp(q[2], c[2] * kk * .8, m);
+        if (dawn > 0) {
+          const d = coldRamp(4, k === 'sky' ? .3 + Math.pow(luma(c), .5) * 1.0 : L * .95 + .1);
+          const mm = k === 'sky' ? .0 : .5;
+          r = lerp(r, lerp(d[0], c[0] * 1.05 + 14, mm), dawn);
+          g = lerp(g, lerp(d[1], c[1] * .98 + 8, mm), dawn);
+          b = lerp(b, lerp(d[2], c[2] * .92 + 8, mm), dawn);
+        }
+      } else {
+        const viol = v >= 9, l = viol ? v - 9 : v - 4, m = (viol ? VIOL : GOLD)[l];
+        if (k === 'sky') {
+          const q = coldRamp(act, Math.pow(luma(c), .62) * .74), s = l + 1;
+          r = q[0] + (viol ? 8 : 15) * s; g = q[1] + (viol ? 4 : 8) * s; b = q[2] + (viol ? 15 : 1.5) * s;
+        } else {
+          const d = k === 'bw' ? 1.5 : 1, a = k === 'bw' ? 1.25 : 1;
+          r = c[0] * m[0] * d + m[3] * a; g = c[1] * m[1] * d + m[4] * a; b = c[2] * m[2] * d + m[5] * (viol ? a : .7);
+        }
+      }
+      LUT[v << 8 | i] = pack(r, g, b);
+    }
+  }
+}
+
+/* ───────── software renderer ───────── */
+const fb = new Uint8Array(W * H), li = new Uint8Array(W * H);
+const LK = { cold: 1, cool: 2, rim: 3, g1: 4, g2: 5, g3: 6, g4: 7, g5: 8, v3: 11, v4: 12 };
+function px(x, y, c) { x |= 0; y |= 0; if (x >= 0 && y >= 0 && x < W && y < H) fb[y * W + x] = c; }
+function pxl(x, y, c, l) { x |= 0; y |= 0; if (x >= 0 && y >= 0 && x < W && y < H) { const i = y * W + x; fb[i] = c; li[i] = l; } }
+function rect(x, y, w, h, c) {
+  x |= 0; y |= 0; const x1 = Math.min(W, x + w), y1 = Math.min(H, y + h); x = Math.max(0, x); y = Math.max(0, y);
+  if (x1 <= x) return;
+  for (; y < y1; y++) fb.fill(c, y * W + x, y * W + x1);
+}
+function line(x0, y0, x1, y1, c, dash = 0) {
+  x0 |= 0; y0 |= 0; x1 |= 0; y1 |= 0;
+  const dx = Math.abs(x1 - x0), dy = -Math.abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+  let e = dx + dy, n = 0;
+  for (; ;) {
+    if (!dash || n % (dash * 2) < dash) px(x0, y0, c);
+    if (x0 === x1 && y0 === y1) break;
+    const e2 = 2 * e; if (e2 >= dy) { e += dy; x0 += sx; } if (e2 <= dx) { e += dx; y0 += sy; } n++;
+  }
+}
+/* sprite: rows of characters, each looked up in a key of palette names */
+function spr(key, rows) {
+  if (typeof rows === 'string') rows = rows.split('\n').filter(r => r.length);
+  const w = Math.max(...rows.map(r => r.length)), h = rows.length, d = new Uint8Array(w * h);
+  rows.forEach((r, y) => { for (let x = 0; x < r.length; x++) { const ch = r[x]; if (ch !== '.' && ch !== ' ') { const n = key[ch]; if (n === undefined || C[n] === undefined) throw Error('sprite key ' + ch); d[y * w + x] = C[n]; } } });
+  return { w, h, d };
+}
+const mkspr = (w, h) => ({ w, h, d: new Uint8Array(w * h) });
+function blit(s, x, y, flip = 0, light = 0, map = null) {
+  x = Math.round(x); y = Math.round(y);
+  const { w, h, d } = s;
+  for (let j = 0; j < h; j++) {
+    const yy = y + j; if (yy < 0 || yy >= H) continue;
+    for (let i = 0; i < w; i++) {
+      let c = d[j * w + (flip ? w - 1 - i : i)]; if (!c) continue;
+      const xx = x + i; if (xx < 0 || xx >= W) continue;
+      if (map) c = map[c] || c;
+      const p = yy * W + xx; fb[p] = c; if (light) li[p] = light;
+    }
+  }
+}
+/* flat silhouette, used for flashes and dissolves */
+function blitSil(s, x, y, flip, c, light = 0, keep = 1, seed = 0) {
+  x = Math.round(x); y = Math.round(y);
+  for (let j = 0; j < s.h; j++) for (let i = 0; i < s.w; i++) {
+    if (!s.d[j * s.w + (flip ? s.w - 1 - i : i)]) continue;
+    if (keep < 1 && hash(i, j, seed) > keep) continue;
+    light ? pxl(x + i, y + j, c, light) : px(x + i, y + j, c);
+  }
+}
+/* draw from a big baked buffer through the camera */
+function blitBuf(buf, bw, bh, cx, cy) {
+  for (let y = 0; y < H; y++) {
+    const sy = y + cy; if (sy < 0 || sy >= bh) continue;
+    let s = sy * bw + Math.max(0, cx), p = y * W + Math.max(0, -cx);
+    const n = Math.min(W - Math.max(0, -cx), bw - Math.max(0, cx));
+    for (let k = 0; k < n; k++, s++, p++) { const c = buf[s]; if (c) fb[p] = c; }
+  }
+}
+function disc(cx, cy, r, c) { for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) if (x * x + y * y <= r * r + r * .6) px(cx + x, cy + y, c); }
+
+/* ───────── light ───────── */
+const RMAX = 96, NRAY = 900;
+const POLA = new Uint16Array((RMAX * 2 + 1) ** 2), POLD = new Float32Array((RMAX * 2 + 1) ** 2);
+for (let y = -RMAX; y <= RMAX; y++) for (let x = -RMAX; x <= RMAX; x++) {
+  const i = (y + RMAX) * (RMAX * 2 + 1) + x + RMAX;
+  POLA[i] = Math.floor(((Math.atan2(y, x) + TAU) % TAU) / TAU * NRAY) % NRAY; POLD[i] = Math.hypot(x, y);
+}
+/* walk the tile grid along one ray, return the distance to the first wall */
+function castRay(g, x, y, ax, ay, max) {
+  let tx = Math.floor(x / T), ty = Math.floor(y / T);
+  const sx = ax > 0 ? 1 : -1, sy = ay > 0 ? 1 : -1, ix = Math.abs(1 / (ax || 1e-9)), iy = Math.abs(1 / (ay || 1e-9));
+  let mx = (ax > 0 ? (tx + 1) * T - x : x - tx * T) * ix, my = (ay > 0 ? (ty + 1) * T - y : y - ty * T) * iy, d = 0;
+  while (d < max) {
+    if (tx < 0 || ty < 0 || tx >= g.w || ty >= g.h) { if (ty >= g.h || tx < -1 || tx > g.w) return max; }
+    else if (g.d[ty * g.w + tx] === 1) return d;
+    if (mx < my) { d = mx; mx += T * ix; tx += sx; } else { d = my; my += T * iy; ty += sy; }
+  }
+  return max;
+}
+function los(g, x0, y0, x1, y1) {
+  const dx = x1 - x0, dy = y1 - y0, L = Math.hypot(dx, dy); if (L < 1) return true;
+  return castRay(g, x0, y0, dx / L, dy / L, L) >= L - .01;
+}
+const depth = new Float32Array(NRAY);
+/* paints a light into the light map; returns the ray depths for the dial ring */
+function paintLight(g, wx, wy, R, cx, cy, viol, flick = 0, soft = 0) {
+  if (R < 2) return depth;
+  const N = RMAX * 2 + 1, base = viol ? 9 : 4, lx = Math.round(wx), ly = Math.round(wy);
+  for (let a = 0; a < NRAY; a++) { const th = (a + .5) / NRAY * TAU; depth[a] = castRay(g, lx + .5, ly + .5, Math.cos(th), Math.sin(th), R + 2); }
+  const r = Math.min(RMAX, Math.ceil(R)), sx = lx - cx, sy = ly - cy;
+  for (let y = Math.max(-r, -sy); y <= r && sy + y < H; y++) {
+    let i = (y + RMAX) * N + RMAX + Math.max(-r, -sx);
+    for (let x = Math.max(-r, -sx); x <= r && sx + x < W; x++, i++) {
+      const d = POLD[i]; if (d > R) continue;
+      const dp = depth[POLA[i]]; if (d > dp + 7) continue;
+      const p = (sy + y) * W + sx + x;
+      let v = (1 - d / R) * 5.3 + flick + (dith(sx + x + cx, sy + y + cy) - .5) * .9; if (d > dp + 1) v -= .7;
+      if (soft) v = Math.min(v, soft);
+      v = base + clamp(v | 0, 0, 4); if (li[p] < 4 || (li[p] >= base && li[p] < v) || (base === 9 && li[p] < 9)) li[p] = v;
+    }
+  }
+  return depth;
+}
+function fillLight(px_, py_, boost) {
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const dx = (x - px_) / 120, dy = (y - py_) / 84, d = dx * dx + dy * dy, e = Math.max(Math.abs(x - W / 2) / (W / 2), Math.abs(y - H / 2) / (H / 2));
+    let v = 1 + boost * clamp(1 - d, 0, 1) - clamp(e - .8, 0, .2) * 3.2;
+    v += dith(x, y) - .5; li[y * W + x] = clamp(Math.round(v), 0, 2);
+  }
+}
+/* cool glow that only brightens the frozen ramp */
+function glow(x, y, r, k = 1) {
+  x |= 0; y |= 0;
+  for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) {
+    const X = x + i, Y = y + j; if (X < 0 || Y < 0 || X >= W || Y >= H) continue;
+    const p = Y * W + X; if (li[p] > 3) continue;
+    const d = 1 - Math.hypot(i, j) / r; if (d <= 0) continue;
+    li[p] = Math.min(3, li[p] + ((d * 2 * k + dith(X, Y) - .2) | 0));
+  }
+}
+function present(out) { for (let i = 0; i < fb.length; i++) out[i] = LUT[li[i] << 8 | fb[i]]; }
+
+/* ───────── simulation: fixed 60 Hz, deterministic, no drawing ─────────
+   Every machine keeps its own clock `t`. Light adds to it, violet light
+   subtracts from it, darkness leaves it alone. Positions are functions of
+   that clock, which is why anything can be stopped or rewound for free.   */
+const RUN = 84, JUMPV = -186, GRAV = 600, FALLG = 780, VMAX = 236, LR = 66, LAMPR = 30;
+const ROTLIFE = .5, ROTEND = .95, ROCKW = .45, ROCKG = 340, ROCKV = 88;
+const DARTW = 20, DARTH = 4, DEADT = 46;
+
+function rockY(e, t) {
+  const u = t - ROCKW; if (u <= 0) return e.y0;
+  const tc = ROCKV / ROCKG; return e.y0 + (u < tc ? .5 * ROCKG * u * u : .5 * ROCKG * tc * tc + (u - tc) * ROCKV);
+}
+function rockHitT(e) {
+  const D = e.yf - e.y0, tc = ROCKV / ROCKG, d0 = .5 * ROCKG * tc * tc;
+  return ROCKW + (D < d0 ? Math.sqrt(2 * D / ROCKG) : tc + (D - d0) / ROCKV);
+}
+function plantH(e) { return e.H * clamp(e.t / e.T, 0, 1); }
+const LIFTPATH = {
+  line(e) { const s = .5 - .5 * Math.cos(TAU * (e.t / e.T + e.ph)); return [lerp(e.ax, e.bx, s), lerp(e.ay, e.by, s)]; },
+  arc(e) { const a = e.A * Math.cos(TAU * (e.t / e.T + e.ph)); return [e.ax + Math.sin(a) * e.L - e.w / 2, e.ay + Math.cos(a) * e.L]; },
+  ring(e) { const a = TAU * (e.t / e.T * (e.dir || 1) + e.ph); return [e.ax + Math.cos(a) * e.L - e.w / 2, e.ay + Math.sin(a) * e.L]; },
+};
+
+class Sim {
+  constructor(L) {
+    this.L = L; this.g = L.g; this.got = 0; this.ck = -1; this.tick = 0; this.ev = []; this.deaths = 0; this.flame = 1;
+    this.reset(true);
+  }
+  reset(first) {
+    const L = this.L; this.uid = 1000; this.ents = L.ents.map((d, i) => this.make(d, i));
+    let x = L.start[0] * T, y = L.start[1] * T;
+    for (const e of this.ents) if (e.k === 'lamp' && this.lampsOn && this.lampsOn & (1 << e.n)) { e.on = 1; if (e.id === this.ck) { x = e.x; y = e.y; } }
+    if (first) this.lampsOn = 0;
+    this.p = { x: x - 4, y: y - 15, w: 8, h: 15, rx: 0, ry: 0, vx: 0, vy: 0, face: L.face || 1, g: 0, on: -1, coy: 0, buf: 0, jh: 0, dead: 0, won: 0, drop: 0, spawn: 0 };
+    this.lan = { st: 0, x: x + 6, y: y - 7, w: 4, h: 6, rx: 0, ry: 0, vx: 0, vy: 0, on: -1, open: 0, r: 0, ox: 6, aim: 0, sh: 0, spd: 0, far: 0 };
+    this.prev = 0; this.gather();
+  }
+  make(d, i) {
+    const e = { ...d, id: i, t: d.t || 0, lit: 0, dx: 0, dy: 0, pf: 0, sol: 0 }, m = v => v * T;
+    switch (d.k) {
+      case 'lift': e.w = m(d.w); e.h = 6; e.ph = d.ph || 0; e.ax = m(d.x); e.ay = m(d.y); if (!d.path) { e.path = 'line'; e.bx = m(d.x + (d.dx || 0)); e.by = m(d.y + (d.dy || 0)); } else e.L = m(d.L); this.place(e); e.pf = 1; break;
+      case 'rot': e.x = m(d.x); e.y = m(d.y); e.w = 8; e.h = 5; e.t = d.dead ? ROTEND : 0; e.pf = e.t < ROTLIFE ? 1 : 0; break;
+      case 'water': e.x = m(d.x); e.y = m(d.y); e.w = m(d.w); e.h = m(d.h); break;
+      case 'rock': e.x = m(d.x); e.y0 = m(d.y); e.yf = m(d.yf) - 16; e.w = e.h = 16; e.th = rockHitT(e); if (d.once) { if (!d.up) e.t = e.th; } else e.P = Math.max(d.P || 0, e.th + .5); this.rockState(e); break;
+      case 'turret': e.x = m(d.x); e.y = m(d.y); e.w = 8; e.h = 8; e.P = d.P || 1.5; break;
+      case 'dart': this.dartInit(e, m(d.x), m(d.y), d.dir); break;
+      case 'plant': e.x = m(d.x); e.y0 = m(d.y); e.H = m(d.H); e.T = e.H / 24; e.w = 24; e.h = 5; e.hold = d.hold || 2.6; if (d.wilted) e.t = e.T + e.hold + .7; this.plantState(e); break;
+      case 'moth': e.x = m(d.x); e.y = m(d.y); e.w = 22; e.h = 9; e.rx = e.ry = e.vx = e.vy = 0; e.pf = 1; if (this.L.violet) e.hist = []; break;
+      case 'shade': e.x = m(d.x); e.y = m(d.y); e.w = 10; e.h = 14; e.fx = e.x; e.fy = e.y; e.wake = 0; break;
+      case 'gate': e.x = m(d.x); e.y = m(d.y); e.w = 8; e.H = m(d.h); e.gx = m(d.gx) + 8; e.gy = m(d.gy) + 8; e.T = d.T || 1.6; this.gateState(e); break;
+      case 'lamp': case 'exit': e.x = m(d.x) + 4; e.y = m(d.y); e.on = 0; break;
+      case 'min': e.x = m(d.x) + 4; e.y = m(d.y) + 4; break;
+    }
+    return e;
+  }
+  dartInit(e, x, y, dir) { e.k = 'dart'; e.x0 = x; e.y = y; e.dir = dir; e.w = DARTW; e.h = DARTH; e.x = Math.round(x + dir * 92 * e.t); e.pf = 1; }
+  place(e) { const [x, y] = LIFTPATH[e.path](e); e.x = Math.round(x); e.y = Math.round(y); }
+  rockState(e) {
+    const gone = !e.once && e.t >= e.th; e.y = Math.round(gone ? e.yf : rockY(e, Math.min(e.t, e.th))); e.gone = gone ? 1 : 0;
+    e.pf = gone ? 0 : 1; e.sol = !gone && !e.lit ? 1 : 0;
+  }
+  plantState(e) { e.y = Math.round(e.y0 - plantH(e)); e.pf = e.t < e.T + e.hold ? 1 : 0; }
+  gateState(e) { const o = e.cycle ? .5 - .5 * Math.cos(TAU * e.t / e.T) : clamp(e.t / e.T, 0, 1); e.open = o; e.h = Math.round(e.H * (1 - o)); e.sol = e.h > 1 ? 1 : 0; }
+
+  /* the rule of the game, in one function: +1 forward, -1 backward, 0 stopped */
+  isLit(x, y) {
+    const l = this.lan; if (this.L.dawn) return 1;
+    if (l.r > 2) { const dx = x - l.x, dy = y - l.y; if (dx * dx + dy * dy < l.r * l.r && los(this.g, l.x + .5, l.y + .5, x, y)) return this.flame; }
+    for (const e of this.lamps) { const dx = x - e.x, dy = y - (e.y - 25); if (dx * dx + dy * dy < LAMPR * LAMPR && los(this.g, e.x + .5, e.y - 24.5, x, y)) return 1; }
+    return 0;
+  }
+  gather() { this.lamps = this.ents.filter(e => e.k === 'lamp' && e.on); this.sol = this.ents.filter(e => e.sol); this.plat = this.ents.filter(e => e.pf); this.water = this.ents.filter(e => e.k === 'water'); }
+
+  tileHit(x, y, w, h) {
+    const g = this.g; if (x < 0 || x + w > g.w * T) return true;
+    const x0 = x >> 3, x1 = (x + w - 1) >> 3, y1 = Math.min(g.h - 1, (y + h - 1) >> 3);
+    for (let ty = Math.max(0, y >> 3); ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) if (g.d[ty * g.w + tx] === 1) return true;
+    return false;
+  }
+  /* solids a box already overlaps are ignored, so nothing can ever crush or trap it */
+  hit(b, x, y) {
+    if (this.tileHit(x, y, b.w, b.h)) return true;
+    for (const e of this.sol) if (x < e.x + e.w && x + b.w > e.x && y < e.y + e.h && y + b.h > e.y && !(b.x < e.x + e.w && b.x + b.w > e.x && b.y < e.y + e.h && b.y + b.h > e.y)) return true;
+    return false;
+  }
+  /* what is this box standing on? null, or an entity, or true for ground */
+  under(b) {
+    if (this.hit(b, b.x, b.y + 1)) { for (const e of this.sol) if (b.y + b.h === e.y && b.x < e.x + e.w && b.x + b.w > e.x) return e; return true; }
+    const f = b.y + b.h;
+    if (!(b.drop > 0)) for (const e of this.plat) if (f === e.y && b.x + 1 < e.x + e.w && b.x + b.w - 1 > e.x) return e;
+    for (const e of this.water) if (f === e.y && b.x + b.w > e.x && b.x < e.x + e.w) if (b === this.lan || this.waterHard(b, e)) return e;
+    return null;
+  }
+  waterHard(b, e) { const c = b.x + b.w / 2; for (const x of [c, b.x + 1, b.x + b.w - 1]) if (x >= e.x && x < e.x + e.w && !this.isLit(x, e.y + 1)) return true; return false; }
+  moveX(b, d, step = 0) {
+    b.rx += d; let n = Math.round(b.rx); b.rx -= n; const s = Math.sign(n);
+    while (n) {
+      if (!this.hit(b, b.x + s, b.y)) b.x += s;
+      else if (step && !this.hit(b, b.x + s, b.y - 1)) { b.x += s; b.y--; }
+      else if (step && !this.hit(b, b.x + s, b.y - 2)) { b.x += s; b.y -= 2; }
+      else { b.rx = 0; return true; }
+      n -= s;
+    }
+    return false;
+  }
+  moveY(b, d) {
+    b.ry += d; let n = Math.round(b.ry); b.ry -= n; const s = Math.sign(n);
+    while (n) {
+      if (s > 0 && this.under(b)) { b.ry = 0; return true; }
+      if (this.hit(b, b.x, b.y + s)) {
+        if (s < 0 && b === this.p) { let ok = 0; for (const k of [1, -1, 2, -2, 3, -3, 4, -4]) if (!this.hit(b, b.x + k, b.y + s)) { b.x += k; b.y += s; ok = 1; break; } if (ok) { n -= s; continue; } }
+        b.ry = 0; return true;
+      }
+      b.y += s; n -= s;
+    }
+    return false;
+  }
+  /* platforms carry whoever rides them, and scoop up anyone they rise into */
+  carry(e, dx, dy) {
+    for (const b of [this.p, this.lan]) {
+      if (b === this.lan && b.st !== 2) continue;
+      if (b.on === e.id) { if (dx) this.moveX(b, dx); if (dy) { const r = b.ry; b.ry = 0; let n = Math.abs(dy), s = Math.sign(dy); while (n-- && !this.tileHit(b.x, b.y + s, b.w, b.h)) b.y += s; b.ry = r; } }
+      else if (dy < 0 && e.pf && !(b.drop > 0)) { const f = b.y + b.h, o = e.y - dy; if (f <= o + 1 && f > e.y && b.vy >= 0 && b.x + 1 < e.x + e.w && b.x + b.w - 1 > e.x && !this.tileHit(b.x, e.y - b.h, b.w, b.h)) { b.y = e.y - b.h; b.on = e.id; } }
+    }
+  }
+  emit(n, x, y, a) { this.ev.push([n, x, y, a]); }
+  die(why) { const p = this.p; if (p.dead || p.won) return; p.dead = 1; this.deaths++; this.emit('die', p.x + 4, p.y + 8, why); }
+
+  step(I) {
+    this.ev.length = 0; this.tick++;
+    const p = this.p, l = this.lan, was = this.prev; this.prev = I;
+    if (p.dead) { l.r = Math.max(0, l.r - 8); if (++p.dead > DEADT) { this.reset(); this.emit('respawn', this.p.x + 4, this.p.y + 8); } return; }
+    if (p.won) { p.won++; return; }
+    p.spawn++;
+    const pressed = k => I[k] && !(was && was[k]), released = k => !I[k] && was && was[k];
+    this.lantern(I, pressed, released);
+    this.gather(); this.world(); this.gather();
+    this.player(I, pressed);
+    this.touch();
+  }
+
+  lantern(I, pressed, released) {
+    const p = this.p, l = this.lan;
+    if (this.L.dawn) return this.hold();
+    if (pressed('shut')) { l.open ^= 1; l.sh = 1; this.emit(l.open ? 'open' : 'close', l.x, l.y, this.flame); }
+    else if (I.shut && l.sh) l.sh++;
+    else if (released('shut')) { if (l.sh > 20) { l.open ^= 1; this.emit(l.open ? 'open' : 'close', l.x, l.y, this.flame); } l.sh = 0; }
+    if (this.L.violet && pressed('swap')) { this.flame *= -1; this.emit('swap', l.x, l.y, this.flame); }
+    l.r = l.open ? Math.min(LR, l.r + (LR - l.r) * .3 + 1) : Math.max(0, l.r - 13);
+    if (this.L.throw) {
+      if (pressed('thr')) { if (l.st === 0) { l.aim = 1; l.dir = 0; l.dirT = 0; } else if (l.st !== 3) { l.st = 3; l.spd = 2.5; l.on = -1; this.emit('recall', l.x, l.y); } }
+      else if (l.aim) {
+        l.aim++; if (I.u || I.d) { l.dir = I.u ? 1 : 2; l.dirT = 7; } else if (l.dirT > 0) l.dirT--; else l.dir = 0;
+        if (!I.thr) {
+          const [vx, vy] = this.throwV(l.dir); l.aim = 0; l.st = 1; l.vx = vx; l.vy = vy; l.rx = l.ry = 0; l.on = -1;
+          l.x = Math.round(p.x + 2 + p.face * 3); l.y = Math.round(p.y + 3); if (this.hit(l, l.x, l.y)) { l.x = p.x + 2; } this.emit('throw', l.x, l.y);
+        }
+      }
+    }
+    if (l.st === 1 || l.st === 2) {
+      if (l.st === 2) { const u = this.under(l); if (!u) { l.st = 1; l.on = -1; } else l.on = u === true ? -1 : u.id; }
+      if (l.st === 1) {
+        l.vy = Math.min(230, l.vy + 480 * DT);
+        if (this.moveX(l, l.vx * DT)) { l.vx *= -.4; this.emit('clink', l.x, l.y, Math.abs(l.vx)); }
+        const v = l.vy;
+        if (this.moveY(l, l.vy * DT)) {
+          if (v > 0) { if (v > 90) { l.vy = -v * .32; l.vx *= .55; this.emit('clink', l.x, l.y, v); } else { l.vy = 0; l.vx *= .6; if (Math.abs(l.vx) < 12) { l.st = 2; l.vx = 0; } } }
+          else l.vy = 0;
+        }
+      }
+      if (l.y > this.g.h * T + 24) { l.st = 3; l.spd = 2.5; }
+    }
+    if (l.st === 3) {
+      const dx = p.x + 2 - l.x, dy = p.y + 5 - l.y, d = Math.hypot(dx, dy); l.spd = Math.min(9, l.spd + .4);
+      if (d < l.spd + 6) { l.st = 0; l.ox = clamp(l.x - p.x - 2, -6, 6); this.emit('catch', l.x, l.y); }
+      else { l.x += Math.round(dx / d * l.spd); l.y += Math.round(dy / d * l.spd); }
+    }
+    if (l.st === 0) this.hold();
+  }
+  throwV(dir) { const p = this.p; return dir === 1 ? [p.face * 62 + p.vx * .25, -245] : dir === 2 ? [p.face * 74, -40] : [p.face * 138 + p.vx * .25, -150]; }
+  hold() {
+    const p = this.p, l = this.lan; l.ox += (p.face * 6 - l.ox) * .35;
+    l.x = Math.round(p.x + 2 + l.ox); l.y = p.y + 5; if (this.tileHit(l.x - 1, l.y, 6, 6)) l.x = p.x + 2;
+  }
+
+  world() {
+    const p = this.p, l = this.lan, wheel = {};
+    const lift = e => this.isLit(e.x + e.w / 2, e.y + 2) || this.isLit(e.x + 2, e.y + 2) || this.isLit(e.x + e.w - 2, e.y + 2);
+    /* the platforms of one wheel share a clock: touch any of them and it all turns */
+    for (const e of this.ents) if (e.k === 'lift' && e.wheel) wheel[e.wheel] = wheel[e.wheel] || lift(e);
+    for (const e of this.ents) {
+      const ox = e.x, oy = e.y; let d;
+      switch (e.k) {
+        case 'lift':
+          d = e.wheel ? wheel[e.wheel] : lift(e); e.lit = d;
+          if (d) { e.t += d * DT; this.place(e); e.dx = e.x - ox; e.dy = e.y - oy; if (e.dx || e.dy) this.carry(e, e.dx, e.dy); } else e.dx = e.dy = 0; break;
+        case 'rot':
+          if (e.t >= ROTEND && this.flame > 0) { e.lit = 0; break; }
+          d = this.isLit(e.x + 4, e.y + 2); e.lit = d;
+          if (d) { const a = e.t; e.t = clamp(e.t + d * DT, 0, ROTEND); if (a < ROTLIFE && e.t >= ROTLIFE) this.emit('snap', e.x + 4, e.y); if (a >= ROTLIFE && e.t < ROTLIFE) this.emit('mend', e.x + 4, e.y); if (a === 0 && d > 0) this.emit('creak', e.x + 4, e.y); e.pf = e.t < ROTLIFE ? 1 : 0; } break;
+        case 'rock': {
+          const yy = e.gone ? e.yf : e.y; d = this.isLit(e.x + 8, yy + 8) || this.isLit(e.x + 8, yy + 1) || this.isLit(e.x + 8, yy + 15); e.lit = d;
+          if (d) {
+            const a = e.t; e.t += d * DT;
+            if (e.once) { e.t = clamp(e.t, 0, e.th); if (a < e.th && e.t >= e.th) this.emit('thud', e.x + 8, e.yf + 16); }
+            else { if (e.t < 0) e.t = 0; if (a < e.th && e.t >= e.th) this.emit('shatter', e.x + 8, e.yf + 12); if (a >= e.th && e.t < e.th) this.emit('unshatter', e.x + 8, e.yf + 12); if (e.t >= e.P) e.t -= e.P; }
+            if (a < ROCKW && e.t >= ROCKW) this.emit('drop', e.x + 8, e.y0);
+          }
+          this.rockState(e); if (d && !e.gone) { const dy = e.y - oy; if (dy && Math.abs(dy) < 12) this.carry(e, 0, dy); } break;
+        }
+        case 'turret':
+          d = this.isLit(e.x + 4 + e.dir * 6, e.y + 4); e.lit = d;
+          if (d) { e.t = Math.max(0, e.t + d * DT); if (e.t >= e.P) { e.t -= e.P; const n = { id: this.uid++, t: 0, lit: 1, dx: 0, dy: 0, sol: 0 }; this.dartInit(n, e.x + 4 - DARTW / 2 + e.dir * 8, e.y + 2, e.dir); n.nu = 1; this.ents.push(n); this.emit('fire', e.x + 4, e.y + 4); } } break;
+        case 'dart':
+          d = this.isLit(e.x + 10, e.y + 2) || this.isLit(e.x + 2, e.y + 2) || this.isLit(e.x + 18, e.y + 2); e.lit = d;
+          if (d) {
+            e.t += d * DT; e.x = Math.round(e.x0 + e.dir * 92 * e.t); e.dx = e.x - ox; if (e.dx) this.carry(e, e.dx, 0);
+            const tip = e.dir > 0 ? e.x + e.w - 2 : e.x + 1;
+            if (e.t < 0 || (e.t > .2 && this.tileHit(tip, e.y + 1, 1, 1)) || e.x < -30 || e.x > this.g.w * T + 10) { e.rm = 1; e.pf = 0; if (d > 0) this.emit('dartbreak', tip, e.y + 2); }
+          } else e.dx = 0; break;
+        case 'plant':
+          d = this.isLit(e.x + 12, e.y + 2) || this.isLit(e.x + 12, e.y0 - 4) || this.isLit(e.x + 12, (e.y + e.y0) / 2); e.lit = d;
+          if (d) { const a = e.t; e.t = Math.max(0, e.t + d * DT); if (e.t > e.T + e.hold + 1) { e.t = 0; this.emit('sprout', e.x + 12, e.y0); } this.plantState(e); if (a < e.T && e.t >= e.T) this.emit('bloom', e.x + 12, e.y); if (a < e.T + e.hold && e.t >= e.T + e.hold) this.emit('wilt', e.x + 12, e.y); if (e.y !== oy && Math.abs(e.y - oy) < 8) this.carry(e, 0, e.y - oy); } break;
+        case 'moth': {
+          d = this.isLit(e.x + 11, e.y + 4) || this.isLit(e.x + 2, e.y + 4) || this.isLit(e.x + 20, e.y + 4); if (d && !e.lit) this.emit('wake', e.x + 11, e.y + 4); e.lit = d;
+          if (d > 0) {
+            e.t += DT; const tx = l.x + 2 - e.x - 11, ty = l.y + 3 - e.y - 4, D = Math.hypot(tx, ty) || 1, s = D < 6 ? 0 : 52;
+            e.vx = lerp(e.vx, tx / D * s, .09); e.vy = lerp(e.vy, ty / D * s + Math.sin(e.t * 9) * 10, .09);
+            if (e.hist) { e.hist.push(e.x, e.y); if (e.hist.length > 2400) e.hist.splice(0, 2); }
+            const sv = this.sol; this.sol = []; if (this.moveX(e, e.vx * DT)) e.vx = 0; const pl = this.plat, wt = this.water; this.plat = []; this.water = []; if (this.moveY(e, e.vy * DT)) e.vy = 0; this.sol = sv; this.plat = pl; this.water = wt;
+          } else if (d < 0) { e.t -= DT; if (e.hist && e.hist.length) { e.y = e.hist.pop(); e.x = e.hist.pop(); e.vx = e.vy = 0; this.carry(e, e.x - ox, e.y - oy); } }
+          else e.vx = e.vy = 0; break;
+        }
+        case 'shade': {
+          const cx = e.x + 5, cy = e.y + 7; d = this.isLit(cx, cy) || this.isLit(cx, cy - 6) || this.isLit(cx, cy + 6) || this.isLit(cx - 5, cy) || this.isLit(cx + 5, cy); e.lit = d ? 1 : 0;
+          const dx = p.x + 4 - cx, dy = p.y + 7 - cy, D = Math.hypot(dx, dy) || 1; if (!e.wake && D < (e.range || 15) * T) { e.wake = 1; this.emit('shade', cx, cy); }
+          if (!d && e.wake) { e.t += DT; const s = 37 * DT; e.fx += dx / D * s; e.fy += dy / D * s; e.x = Math.round(e.fx); e.y = Math.round(e.fy); } break;
+        }
+        case 'gate':
+          d = this.isLit(e.gx, e.gy) || this.isLit(e.gx - 5, e.gy) || this.isLit(e.gx + 5, e.gy) || this.isLit(e.gx, e.gy - 5); e.lit = d;
+          if (d) { const a = e.open; e.t = Math.max(0, e.t + d * DT); if (!e.cycle) e.t = Math.min(e.t, e.T); this.gateState(e); if (a !== e.open && this.tick % 7 === 0) this.emit('ratchet', e.gx, e.gy); } break;
+      }
+    }
+    if (this.ents.some(e => e.rm)) { this.ents = this.ents.filter(e => !e.rm); }
+  }
+
+  player(I, pressed) {
+    const p = this.p, ax = (I.r ? 1 : 0) - (I.l ? 1 : 0), gr = p.g;
+    if (p.drop > 0) p.drop--;
+    if (ax) p.face = ax;
+    const tgt = ax * RUN, acc = (ax ? (Math.sign(p.vx) === -ax ? 1100 : 640) : 820) * (gr ? 1 : .72) * DT;
+    p.vx = p.vx < tgt ? Math.min(tgt, p.vx + acc) : Math.max(tgt, p.vx - acc);
+    if (pressed('jump')) p.buf = 7; else if (p.buf) p.buf--;
+    if (gr) p.coy = 6; else if (p.coy) p.coy--;
+    if (p.buf && I.d && gr && p.on >= 0 && !this.hit(p, p.x, p.y + 1)) { p.drop = 8; p.buf = 0; p.coy = 0; p.y += 1; p.vy = 40; p.g = 0; }
+    else if (p.buf && p.coy) {
+      const e = p.on >= 0 && this.ents.find(e => e.id === p.on); p.vy = JUMPV; p.buf = p.coy = 0; p.jh = 1; p.g = 0; p.ry = 0; if (e && e.lit && e.dx) p.vx += clamp(e.dx * 30, -40, 40);
+      p.on = -1; this.emit('jump', p.x + 4, p.y + 15);
+    }
+    if (!p.g) {
+      if (p.jh && !I.jump && p.vy < -50) { p.vy *= .45; p.jh = 0; }
+      if (p.vy >= 0) p.jh = 0;
+      p.vy = Math.min(VMAX, p.vy + (p.vy < 0 ? (I.jump && p.vy > -34 ? GRAV * .62 : GRAV) : FALLG) * DT);
+    } else p.vy = 0;
+    if (p.vx) if (this.moveX(p, p.vx * DT, p.g)) p.vx = 0;
+    const v = p.vy; let land = false;
+    if (v) { if (this.moveY(p, v * DT)) { if (v < 0) { p.vy = 0; if (v < -60) this.emit('bonk', p.x + 4, p.y); } else land = true; } }
+    let u = p.vy >= 0 ? this.under(p) : null;
+    /* closing the shutter as you start to sink sets the surface under you again */
+    if (!u && p.vy >= 0) for (const e of this.water) { const f = p.y + p.h; if (f > e.y && f <= e.y + 3 && p.x + 8 > e.x && p.x < e.x + e.w && this.waterHard(p, e)) { p.y = e.y - p.h; u = e; } }
+    if (u) { if (!p.g && (land || v > 0)) this.emit('land', p.x + 4, p.y + 15, v); p.g = 1; p.vy = 0; p.on = u === true ? -1 : u.id; }
+    else { if (p.g && p.vy === 0) p.vy = 0; p.g = 0; p.on = -1; }
+    if (this.lan.st === 0) this.hold();
+  }
+
+  touch() {
+    const p = this.p, l = this.lan, g = this.g, x0 = p.x, x1 = p.x + 8, y0 = p.y, y1 = p.y + 15;
+    if (y0 > g.h * T + 10) return this.die('fall');
+    for (const e of this.ents) {
+      if (e.k === 'min') {
+        if (this.got & (1 << e.n)) continue;
+        if ((x1 > e.x - 5 && x0 < e.x + 5 && y1 > e.y - 5 && y0 < e.y + 5) || (l.st && Math.abs(l.x + 2 - e.x) < 8 && Math.abs(l.y + 3 - e.y) < 8)) { this.got |= 1 << e.n; this.emit('minute', e.x, e.y, e.n); }
+      } else if (e.k === 'lamp') {
+        if (Math.abs(p.x + 4 - e.x) < 9 && y1 <= e.y + 4 && y1 > e.y - 24 && this.ck !== e.id) { const nu = !e.on; e.on = 1; this.lampsOn |= 1 << e.n; this.ck = e.id; if (nu) this.emit('lamp', e.x, e.y - 25); }
+      } else if (e.k === 'exit') {
+        if (Math.abs(p.x + 4 - e.x) < 7 && y1 <= e.y + 4 && y1 > e.y - 16 && p.g) { p.won = 1; this.emit('win', e.x, e.y - 16); return; }
+      } else if (e.k === 'water') {
+        if (y1 > e.y + 3 && y0 < e.y + e.h && x1 > e.x && x0 < e.x + e.w) return this.die('water');
+      } else {
+        const ov = x0 + 1 < e.x + e.w && x1 - 1 > e.x && y0 + 1 < e.y + e.h && y1 > e.y; if (!ov) continue;
+        if (e.k === 'rock' && e.lit > 0 && !e.gone && e.t > ROCKW && e.t < e.th && y1 > e.y + 5) return this.die('crush');
+        if (e.k === 'dart' && e.lit > 0 && y1 > e.y + 3) return this.die('dart');
+        if (e.k === 'moth' && e.lit > 0) return this.die('moth');
+        if (e.k === 'shade' && !e.lit && e.wake) return this.die('shade');
+      }
+    }
+    if (p.on >= 0) { const e = this.ents.find(e => e.id === p.on); if (e && e.k === 'moth' && e.lit > 0) this.die('moth'); }
+  }
+
+  save() { return { p: { ...this.p }, lan: { ...this.lan }, ents: this.ents.map(e => e.hist ? { ...e, hist: e.hist.slice() } : { ...e }), got: this.got, ck: this.ck, lampsOn: this.lampsOn, flame: this.flame, uid: this.uid, prev: this.prev, tick: this.tick }; }
+  load(s) { this.p = { ...s.p }; this.lan = { ...s.lan }; this.ents = s.ents.map(e => e.hist ? { ...e, hist: e.hist.slice() } : { ...e }); this.got = s.got; this.ck = s.ck; this.lampsOn = s.lampsOn; this.flame = s.flame; this.uid = s.uid; this.prev = s.prev; this.tick = s.tick; this.gather(); }
+}
+
+/* ───────── the twelve hours ─────────
+   Tile units are 8 px. s = solid block, e = machine or creature,
+   m = one of the five lost minutes, lamp = checkpoint, say = words in the world. */
+const LEVELS = [];
+function level(o, f) {
+  const g = { w: o.w, h: o.h, d: new Uint8Array(o.w * o.h) }, L = { ...o, g, ents: [], signs: [], deco: [] };
+  let mn = 0, ln = 0;
+  const b = {
+    s(x, y, w = 1, h = 1, v = 1) { for (let j = Math.max(0, y); j < Math.min(g.h, y + h); j++) for (let i = Math.max(0, x); i < Math.min(g.w, x + w); i++) g.d[j * g.w + i] = v; },
+    e(k, q) { L.ents.push({ k, ...q }); },
+    rots(x, y, n, dead) { for (let i = 0; i < n; i++) b.e('rot', { x: x + i, y, dead }); },
+    m(x, y) { b.e('min', { x, y, n: mn++ }); },
+    lamp(x, y) { b.e('lamp', { x, y, n: ln++ }); },
+    exit(x, y) { b.e('exit', { x, y }); L.exit = [x, y]; },
+    say(x, y, t) { L.signs.push({ x, y, t }); },
+    deco(k, x, y, q) { L.deco.push({ k, x, y, ...q }); },
+  };
+  f(b); L.n = LEVELS.length + 1; L.minutes = mn; L.throw = L.n >= 5; L.violet = L.n >= 9; L.act = L.n <= 4 ? 1 : L.n <= 8 ? 2 : 3;
+  /* rock.at gives the row a hanging weight starts at */
+  for (const e of L.ents) if (e.k === 'rock' && e.at !== undefined) { const d = (e.at - e.y) * T, tc = ROCKV / ROCKG, d0 = .5 * ROCKG * tc * tc; e.t = ROCKW + (d < d0 ? Math.sqrt(2 * d / ROCKG) : tc + (d - d0) / ROCKV); }
+  LEVELS.push(L);
+}
+
+/* ═════ ACT ONE · the drowned rooftops · the shutter ═════ */
+level({ name: 'First Light', w: 88, h: 27, start: [4, 20] }, b => {
+  b.s(0, 20, 20, 7); b.s(12, 18, 4, 2);
+  b.say(5, 15, 'shut'); b.m(13, 14);
+  b.e('lift', { x: 21, y: 20, w: 4, dx: 7, T: 5, ph: .72 }); b.m(26, 15);
+  b.s(33, 20, 18, 7); b.s(42, 17, 9, 3);
+  b.e('lift', { x: 53, y: 23, w: 4, dy: -14, T: 5.2, ph: 0 });
+  b.s(42, 9, 6, 1); b.m(44, 7);
+  b.s(59, 10, 11, 17); b.s(75, 10, 13, 17); b.m(72, 6); b.m(64, 6); b.s(63, 8, 3, 2);
+  b.exit(83, 10);
+  b.deco('cat', 34, 20); b.deco('umbrella', 62, 10); b.deco('smoke', 14, 18);
+});
+
+level({ name: 'Dry Rot', w: 100, h: 27, start: [3, 20] }, b => {
+  b.s(0, 20, 16, 7); b.s(16, 23, 7, 4); b.rots(16, 20, 7); b.m(19, 21);
+  b.s(23, 20, 11, 7); b.lamp(27, 20); b.say(9, 15, 'rot');
+  b.rots(34, 20, 14); b.m(41, 16);
+  b.s(48, 20, 10, 7); b.s(51, 18, 3, 2); b.e('rock', { x: 55, y: 8, yf: 20, P: 2.4 }); b.m(56, 11);
+  b.s(58, 14, 14, 13); b.lamp(59, 14); b.say(46, 12, 'rock');
+  b.e('rock', { x: 65, y: 4, yf: 14, P: 2.5, t: .9 }); b.e('rock', { x: 68, y: 4, yf: 14, P: 2.9, t: .3 }); b.m(68, 4.5);
+  b.rots(72, 14, 6); b.rots(80, 14, 6); b.s(72, 8, 6, 3); b.s(80, 8, 6, 3);
+  b.e('rock', { x: 78, y: 3, yf: 34, P: 3.4, at: 12 }); b.m(75, 12);
+  b.s(86, 14, 14, 13); b.exit(94, 14);
+  b.deco('laundry', 6, 13, { w: 9 }); b.deco('birds', 40, 8); b.deco('cat', 50, 18); b.deco('smoke', 89, 14);
+});
+
+level({ name: 'Still Water', w: 98, h: 27, start: [3, 17] }, b => {
+  b.s(0, 17, 14, 10); b.e('water', { x: 14, y: 19, w: 20, h: 8 }); b.m(23, 16); b.say(8, 12, 'water');
+  b.s(34, 17, 8, 10); b.lamp(37, 17);
+  b.e('water', { x: 42, y: 19, w: 34, h: 8 }); b.s(49, 17, 3, 10);
+  b.e('rock', { x: 56, y: 9, yf: 19, P: 2.8, t: 1.2 }); b.m(56, 12);
+  b.e('lift', { x: 71, y: 17, w: 4, dy: -9, T: 5, ph: 0 }); b.m(66, 17);
+  b.s(76, 9, 6, 18); b.lamp(78, 9); b.e('water', { x: 82, y: 10, w: 8, h: 5 }); b.s(82, 15, 8, 12);
+  b.e('rock', { x: 85, y: -1, yf: 10, P: 2.4, t: .4 }); b.m(85, 2); b.m(4, 14);
+  b.s(90, 9, 8, 18); b.exit(94, 9);
+  b.deco('boat', 24, 19); b.deco('umbrella', 36, 17); b.deco('birds', 60, 6); b.deco('smoke', 3, 17);
+});
+
+level({ name: 'Upward, Mostly', w: 48, h: 58, start: [4, 55] }, b => {
+  b.s(0, 55, 48, 3); b.s(10, 54, 4, 1);
+  b.e('rock', { x: 15, y: 44, yf: 55, P: 2.6, t: .8 }); b.m(15.5, 46);
+  b.s(18, 50, 12, 2); b.s(0, 45, 9, 2); b.m(3, 43);
+  b.e('lift', { x: 32, y: 50, w: 4, dy: -10, T: 4.6, ph: 0 }); b.s(38, 40, 10, 2); b.lamp(44, 40);
+  b.s(29, 36, 9, 1); b.s(41, 37, 3, 3);
+  b.rots(16, 36, 13); b.m(23, 33); b.s(4, 36, 12, 2); b.s(11, 35, 4, 1);
+  b.e('rock', { x: 7, y: 26, yf: 36, P: 2.5, t: 1 }); b.s(0, 31, 4, 1);
+  b.s(10, 31, 8, 1); b.lamp(14, 31);
+  b.s(17, 30, 18, 2); b.e('water', { x: 21, y: 29, w: 12, h: 1 }); b.s(18, 28, 3, 2); b.s(33, 28, 4, 4);
+  b.e('rock', { x: 26, y: 20, yf: 30, P: 2.6, t: .2 }); b.m(26, 22);
+  b.s(37, 25, 11, 7); b.e('lift', { x: 40, y: 24, w: 4, dy: -9, dx: -6, T: 5, ph: 0 });
+  b.s(8, 15, 22, 2); b.rots(30, 15, 3); b.m(9, 12); b.exit(13, 15);
+  b.deco('cat', 40, 55); b.deco('smoke', 24, 50); b.deco('birds', 30, 8); b.deco('laundry', 22, 40, { w: 8 });
+});
+
+/* ═════ ACT TWO · the glass garden · the throw ═════ */
+level({ name: 'A Longer Arm', w: 102, h: 27, start: [3, 20] }, b => {
+  b.s(0, 20, 22, 7); b.s(19, 0, 3, 15); b.s(7, 12, 7, 1); b.e('gate', { x: 20, y: 15, h: 5, gx: 9, gy: 6, T: 1.4 }); b.m(12, 11); b.say(4, 15, 'throw');
+  b.s(22, 20, 12, 7); b.lamp(24, 20); b.s(27, 13, 5, 1); b.e('gate', { x: 58, y: 15, h: 5, gx: 29, gy: 7, T: 3.4, cycle: 1 });
+  b.e('water', { x: 34, y: 21, w: 16, h: 6 }); b.m(42, 17); b.say(32, 10, 'far');
+  b.s(50, 20, 18, 7); b.s(57, 0, 3, 15); b.m(54, 12);
+  b.lamp(62, 20); b.e('lift', { x: 78, y: 20, w: 4, dx: -9, T: 4.6, ph: 0 }); b.m(75, 15);
+  b.s(84, 20, 18, 7); b.s(88, 18, 4, 2); b.m(90, 14); b.exit(97, 20);
+  b.deco('fern', 10, 20); b.deco('butterfly', 44, 14); b.deco('fern', 65, 20); b.deco('gardener', 92, 20);
+});
+
+level({ name: 'Hourbloom', w: 64, h: 44, start: [4, 38] }, b => {
+  b.s(0, 38, 28, 6); b.e('plant', { x: 12, y: 38, H: 10 }); b.m(13, 23); b.say(5, 33, 'grow');
+  b.s(16, 28, 12, 16); b.s(28, 42, 13, 2); b.e('plant', { x: 33, y: 42, H: 14 }); b.m(38, 41);
+  b.s(41, 28, 23, 16); b.lamp(44, 28); b.e('plant', { x: 50, y: 28, H: 10 });
+  b.rots(36, 18, 14); b.m(43, 14); b.s(23, 18, 13, 2); b.lamp(31, 18);
+  b.s(56, 19, 8, 2); b.m(60, 17);
+  b.e('plant', { x: 24, y: 18, H: 9 }); b.s(0, 9, 23, 2); b.m(19, 6); b.exit(6, 9);
+  b.deco('fern', 8, 38); b.deco('butterfly', 22, 24); b.deco('fern', 56, 28); b.deco('gardener', 12, 9);
+});
+
+level({ name: 'Second Hands', w: 112, h: 30, start: [3, 20] }, b => {
+  b.s(0, 20, 10, 10); b.e('dart', { x: 13, y: 19.25, dir: -1 }); b.e('dart', { x: 19, y: 19.25, dir: -1 }); b.e('dart', { x: 25, y: 19.25, dir: -1 }); b.m(17, 15); b.say(5, 14, 'dart');
+  b.s(30, 20, 18, 10); b.s(37, 19, 2, 1); b.e('turret', { x: 36, y: 19, dir: -1, P: 1.7, t: .4 }); b.lamp(32, 20);
+  b.s(40, 17, 2, 3); b.e('turret', { x: 42, y: 17, dir: 1, P: 1.6, t: 1 }); b.say(43, 11, 'ride'); b.m(58, 12);
+  b.s(66, 15, 3, 2); b.m(67, 11);
+  b.s(86, 20, 26, 10); b.lamp(89, 20);
+  b.s(98, 8, 14, 22); b.e('turret', { x: 97, y: 17, dir: -1, P: 1.5, t: .2 }); b.e('turret', { x: 97, y: 14, dir: -1, P: 1.9, t: .9 }); b.e('turret', { x: 97, y: 11, dir: -1, P: 1.7, t: 1.3 });
+  b.m(90, 12); b.m(101, 5); b.exit(107, 8);
+  b.deco('fern', 45, 20); b.deco('butterfly', 60, 9); b.deco('butterfly', 100, 4); b.deco('fern', 95, 20);
+});
+
+level({ name: 'Moth Hour', w: 100, h: 34, start: [3, 26] }, b => {
+  b.s(0, 26, 12, 8); b.e('moth', { x: 18, y: 22 }); b.m(19, 19); b.say(5, 20, 'moth');
+  b.s(26, 24, 14, 10); b.lamp(27, 24); b.s(30, 23, 3, 1); b.e('moth', { x: 36, y: 19 });
+  b.s(26, 19, 4, 1); b.s(40, 15, 14, 19); b.m(28, 13); b.lamp(44, 15);
+  b.e('water', { x: 54, y: 17, w: 26, h: 17 }); b.e('moth', { x: 62, y: 12 }); b.m(63, 14); b.s(75, 15, 3, 19);
+  b.e('moth', { x: 77.5, y: 6 }); b.m(71, 8);
+  b.s(80, 10, 20, 24); b.m(88, 6); b.exit(94, 10);
+  b.deco('fern', 9, 26); b.deco('fern', 48, 15); b.deco('butterfly', 60, 9); b.deco('gardener', 86, 10);
+});
+
+/* ═════ ACT THREE · the stopped clock · the violet flame ═════ */
+level({ name: 'Backwards', w: 98, h: 34, start: [4, 16] }, b => {
+  b.s(0, 16, 12, 18); b.rots(12, 16, 16, 1); b.m(20, 12); b.say(5, 11, 'violet');
+  b.s(28, 16, 16, 18); b.lamp(31, 16); b.e('rock', { x: 41, y: 6, yf: 16, once: 1 }); b.m(41.5, 2); b.say(37, 10, 'rise');
+  b.s(44, 6, 12, 28); b.lamp(47, 6); b.m(50, 2.5);
+  b.e('dart', { x: 81, y: 7, dir: -1, t: 1.98 }); b.m(69, 3);
+  b.s(76, 11, 22, 23); b.s(85, 0, 2, 8); b.e('turret', { x: 84, y: 6.75, dir: -1, P: 2.2, t: .3 });
+  b.m(89, 7); b.exit(93, 11);
+  b.deco('pigeon', 34, 16); b.deco('smith', 79, 11);
+});
+
+level({ name: 'What the Dark Keeps', w: 106, h: 27, start: [4, 18] }, b => {
+  b.s(0, 18, 24, 9); b.e('shade', { x: 17, y: 9, range: 9 }); b.say(5, 13, 'shade');
+  b.rots(24, 18, 14); b.m(31, 14); b.e('shade', { x: 42, y: 9, range: 16 });
+  b.s(38, 18, 20, 9); b.lamp(41, 18); b.s(45, 5, 13, 10); b.s(49, 5, 2, 10, 0); b.e('rock', { x: 49, y: 7, yf: 18, P: 3.4, at: 15.8 }); b.m(53, 17);
+  b.e('water', { x: 58, y: 19, w: 18, h: 8 }); b.s(66, 17, 2, 10); b.m(67, 13); b.e('shade', { x: 72, y: 11, range: 13 });
+  b.s(76, 18, 30, 9); b.lamp(79, 18); b.s(92, 0, 3, 13); b.e('gate', { x: 93, y: 13, h: 5, gx: 84, gy: 10, T: 3.2 }); b.e('turret', { x: 91, y: 16.4, dir: -1, P: 1.5, t: .6 }); b.s(90, 11, 2, 2);
+  b.e('shade', { x: 80, y: 6, range: 10 }); b.m(87, 14); b.s(97, 15, 3, 3); b.m(98, 11); b.exit(102, 18);
+  b.deco('pigeon', 12, 18); b.deco('pigeon', 88, 18);
+});
+
+level({ name: 'Escapement', w: 112, h: 34, start: [4, 24] }, b => {
+  b.s(0, 24, 10, 10); for (let i = 0; i < 3; i++) b.e('lift', { x: 18, y: 22, w: 3, path: 'ring', wheel: 1, L: 6, T: 6.6, ph: i / 3 + .5 }); b.m(18, 13); b.m(18, 22);
+  b.s(28, 17, 8, 17); b.lamp(31, 17);
+  b.e('lift', { x: 45, y: 3, w: 4, path: 'arc', L: 14, A: .72, T: 3.6, ph: .5 }); b.m(45, 13);
+  b.s(56, 13, 10, 21); b.lamp(58, 13); b.s(60, 10, 2, 3); b.e('turret', { x: 62, y: 10, dir: 1, P: 1.6, t: .6 });
+  b.e('rock', { x: 76, y: 5, yf: 38, P: 2.2, t: .2 }); b.e('rock', { x: 84, y: 5, yf: 38, P: 2.2, t: 1 }); b.m(80, 6);
+  b.s(93, 13, 19, 21); b.e('moth', { x: 97, y: 6 }); b.m(100, 7); b.exit(107, 13);
+  b.deco('smith', 34, 17); b.deco('pigeon', 103, 13);
+});
+
+level({ name: 'Midnight', w: 48, h: 92, start: [5, 88] }, b => {
+  b.s(0, 88, 48, 4);
+  b.rots(12, 85, 3, 1); b.rots(17, 82, 3, 1); b.rots(22, 79, 3, 1); b.m(23, 75); b.s(27, 77, 21, 2); b.lamp(30, 77);
+  b.e('rock', { x: 43, y: 64, yf: 77, once: 1 }); b.e('shade', { x: 36, y: 68, range: 8 }); b.m(45, 73);
+  b.s(33, 64, 10, 2); b.lamp(36, 64);
+  b.e('lift', { x: 20, y: 42, w: 4, path: 'arc', L: 23, A: .5, T: 4.2, ph: 0 }); b.m(20, 60);
+  b.s(0, 60, 7, 2); b.lamp(2, 60);
+  b.e('plant', { x: 1, y: 60, H: 10, wilted: 1 }); b.s(5, 50, 9, 2);
+  b.e('turret', { x: 3, y: 48, dir: 1, P: 1.7, t: .8 }); b.s(0, 45, 3, 5); b.m(24, 43); b.s(34, 50, 14, 2); b.lamp(44, 50);
+  b.e('moth', { x: 32, y: 43 }); b.s(40, 46, 8, 1); b.lamp(45, 46);
+  for (let i = 0; i < 4; i++) b.e('lift', { x: 30.5, y: 37, w: 3, path: 'ring', wheel: 1, L: 8, T: 8, dir: -1, ph: i / 4 }); b.m(30, 37);
+  b.s(2, 27, 15, 2); b.rots(17, 27, 9, 1); b.exit(8, 27);
+  b.deco('pigeon', 40, 88); b.deco('smith', 40, 64);
+});
+
+/* ═════ after the last bell ═════ */
+level({ name: 'Morning', w: 150, h: 27, start: [6, 20], dawn: 1 }, b => {
+  b.s(0, 20, 150, 7); b.s(24, 18, 5, 2); b.s(58, 17, 8, 3); b.s(66, 18, 5, 2); b.s(100, 18, 6, 2);
+  b.deco('cat', 30, 20); b.deco('umbrella', 40, 20); b.deco('birds', 34, 6); b.deco('laundry', 72, 11, { w: 11 }); b.deco('pigeon', 62, 17); b.deco('smith', 76, 20); b.deco('smoke', 26, 18);
+  b.deco('gardener', 92, 20); b.deco('fern', 90, 20); b.deco('butterfly', 95, 15); b.deco('cat', 110, 20); b.deco('birds', 104, 5); b.deco('umbrella', 118, 20); b.deco('smoke', 103, 18); b.deco('birds', 138, 8); b.deco('pigeon', 134, 20);
+  b.say(16, 11, 'dawn1'); b.say(48, 10, 'dawn2'); b.say(84, 10, 'dawn3'); b.say(114, 10, 'dawn4');
+});
+LEVELS[12].act = 1; LEVELS[12].throw = LEVELS[12].violet = false;
+const HOURS = 12;
+
+/* ───────── sprites, drawn by hand as rows of characters ───────── */
+const KEY = {
+  k: 'ink0', K: 'ink1', 1: 'bs0', 2: 'bs1', 3: 'bs2', 4: 'bs3', 5: 'bs4',
+  n: 'ct0', c: 'ct1', C: 'ct2', h: 'ct3', r: 'sc0', s: 'sc1', S: 'sc2', q: 'sc3',
+  d: 'sk0', f: 'sk1', F: 'sk2', w: 'sk3', W: 'fl0', y: 'fl1', Y: 'fl2', R: 'fl3',
+  a: 'wd0', b: 'wd1', B: 'wd2', o: 'wd3', O: 'wd4', i: 'ir0', I: 'ir1', j: 'ir2', J: 'ir3', l: 'ir4',
+  g: 'lf0', G: 'lf1', u: 'lf2', U: 'lf3', v: 'lf4', p: 'pt0', P: 'pt1', t: 'pt2', T: 'pt3',
+  6: 'mo0', 7: 'mo1', 8: 'mo2', 9: 'mo3', 0: 'mo4', e: 'ey0', E: 'ey1', m: 'gl2', M: 'gl3', x: 'ui0', z: 'gs2', Z: 'gs3',
+};
+const S = {};
+const mirror = rows => rows.split('\n').filter(r => r.length).map(r => r + [...r].reverse().join('')).join('\n');
+
+/* the lamplighter: hat, head, coat and legs are separate so they can lag and squash */
+S.hat = spr(KEY, `
+.....kk.....
+....k43k....
+....k42k....
+...k4332k...
+...k5432k...
+..k543322k..
+..k543321k..
+.k54333221k.
+k5444333221k
+k3332222111k
+.kkkkkkkkkk.`);
+S.hatBent = spr(KEY, `
+..kkk.......
+.k433k......
+..k432k.....
+...k432k....
+...k5432k...
+..k543322k..
+..k543321k..
+.k54333221k.
+k5444333221k
+k3332222111k
+.kkkkkkkkkk.`);
+S.head = spr(KEY, `
+.kdfFFwwFk.
+.kfFFkFkFk.
+.kfFFkFkwwk
+.kdfFfFFFk.
+..kdffffk..`);
+S.headBlink = spr(KEY, `
+.kdfFFwwFk.
+.kfFFFFFFk.
+.kfFFkFkwwk
+.kdfFfFFFk.
+..kdffffk..`);
+S.headUp = spr(KEY, `
+.kdfFkFkwk.
+.kfFFkFkwwk
+.kfFFFFFFk.
+.kdfFffFFk.
+..kdffffk..`);
+S.headOh = spr(KEY, `
+.kdfFkFkFk.
+.kfFwkwkwk.
+.kfFFFFFwwk
+.kdfFFkkFk.
+..kdffffk..`);
+S.scarf = spr(KEY, `
+.krsSSSqSk.
+.krrsssssk.`);
+S.coat = spr(KEY, `
+..kncChck..
+..kncChck..
+.kncCChhck.
+.kncCCChck.
+.knnccccck.`);
+S.coatFlare = spr(KEY, `
+..kncChck..
+.kncCChck..
+kncCCChhck.
+knncCCChck.
+.kknnccckk.`);
+S.boot = spr(KEY, `
+kbBk
+kbBBk
+kaabk`);
+S.bootUp = spr(KEY, `
+.kbBk
+kbBbk
+kabk.`);
+S.lanOpen = spr(KEY, `
+...k...
+..k4k..
+.k544k.
+k43332k
+k3YyY2k
+kYyWyYk
+kYyWyYk
+k3YyY2k
+k43322k
+.kkkkk.`);
+S.lanShut = spr(KEY, `
+...k...
+..k3k..
+.k433k.
+k43322k
+k32323k
+k32R23k
+k32R23k
+k32323k
+k43322k
+.kkkkk.`);
+/* creatures */
+S.moth0 = spr(KEY, mirror(`
+.kkkkkkkk.....
+k99999998kk.kk
+k900ee99988k00
+k90eeee9988k00
+.k90ee99887k90
+.kk999998877k9
+...kk88887k789
+.....kkk77k898
+........kkk887
+...........k78
+...........k67
+............kk`));
+S.moth1 = spr(KEY, mirror(`
+..kkk.........
+.k998kk.......
+k90ee98kk..kkk
+k9eee9988kkk00
+.k90e99988kk00
+.k999998877k90
+..kk988877k799
+....kk8877k898
+......kkkkk887
+...........k78
+...........k67
+............kk`));
+S.moth2 = spr(KEY, mirror(`
+..............
+............kk
+.....kkkkk.k00
+...kk999988k00
+..k9999998kk90
+.k990ee9887k99
+k99eeee98k7898
+k990ee988kk887
+k9999888k..k78
+.k9988kk...k67
+..kkkk......kk
+..............`));
+/* the clock hands the cuckoo boxes throw */
+S.dart = spr(KEY, `
+............kk........
+.kkk.......k45k.......
+k444kkkkkkk4554kkkkkk.
+k4k4444444455554444444k
+k333kkkkkkk3443kkkkkk.
+.kkk.......k32k.......
+............kk........`);
+S.turret = spr(KEY, `
+....kkkkk...
+..kkBooBkk..
+.kBoOOoBBbk.
+kboOOoBBbbak
+kkkkkkkkkkkk
+.kBok5k5koak
+.kBkkkkkkkkk
+.kBkk22kkk4k
+.kBkkkkkkkkk
+.kbBkkkkkbak
+.kbbBBBbbbak
+kkkkkkkkkkkk`);
+S.lampTop = spr(KEY, `
+....kkk....
+...k3k3k...
+...kkkkk...
+..k54332k..
+.k5443322k.
+kkkkkkkkkkk
+.kmmMMmmk..
+.kmMMMmmk..
+.kmMMMmmk..
+..kmMMmk...
+..kmmMmk...
+..kkkkkk...
+...k432k...
+....k3k....
+....k3k....`);
+S.lampLit = spr(KEY, `
+....kkk....
+...k3k3k...
+...kkkkk...
+..k54332k..
+.k5443322k.
+kkkkkkkkkkk
+.kYyyyyYk..
+.kyyWWyyk..
+.kyWWWWyk..
+..kyWWyk...
+..kYyyYk...
+..kkkkkk...
+...k432k...
+....k3k....
+....k3k....`);
+S.lampBase = spr(KEY, `
+....k3k....
+...k432k...
+..k43322k..
+.k4433222k.
+kkkkkkkkkkk`);
+S.pot = spr(KEY, `
+.kkkkkkkkkk.
+k3o3o3o3o32k
+kkkkkkkkkkkk
+.kbBooBBbak.
+.kbBooBBbak.
+..kbBoBbak..
+..kkkkkkkk..`);
+/* people and animals the night stopped mid-gesture */
+S.cat0 = spr(KEY, `
+..........k.k.
+k.........kkk.
+k........kIkIk
+kk.......kIIIk
+.kkkkkkkkkIIk.
+.kIIIIIIIIIk..
+.kIIIIIIIIk...
+.kIk.kIkIk....
+.kk..kk.kk....`);
+S.cat1 = spr(KEY, `
+.kk...........
+k..k.......k.k
+....k......kkk
+....kkkkkkkIkI
+...kIIIIIIIIII
+.kkIIIIIIIIIk.
+kIIk.kkkkkIIk.
+kkk......kkIIk
+...........kkk`);
+S.man0 = spr(KEY, `
+....kkkkkkkkkk....
+..kkjjJJJJjjjikk..
+.kjjJJJllJJjjjiik.
+kjjJJJllJJJJjjjiik
+kIkIIkIIIIkIIIkIIk
+.k.kk.kIIk.kkk.kk.
+.......kk.........
+.......kk.........
+....kkkkk.........
+...kIIIkk.........
+..kIIIIIk.........
+.kkkkkkkkk........
+..kfFFkFkk........
+..kfFFFwwk........
+..kdffffk.........
+.kiIIjIkFk........
+.kiIIjIkk.........
+.kiIIjIk..........
+.kiIIjIk..........
+.kiIIIIk..........
+..kkIkk...........
+..kIkIk...........
+..kIkkIk..........
+..kakkak..........
+..kk..kk..........`);
+S.man1 = spr(KEY, `
+....kkkkkkkkkk....
+..kkjjJJJJjjjikk..
+.kjjJJJllJJjjjiik.
+kjjJJJllJJJJjjjiik
+kIkIIkIIIIkIIIkIIk
+.k.kk.kIIk.kkk.kk.
+.......kk.........
+.......kk.........
+....kkkkk.........
+...kIIIkk.........
+..kIIIIIk.........
+.kkkkkkkkk........
+..kfFFkFkk........
+..kfFFFwwk........
+..kdffffk.........
+.kiIIjIkFk........
+.kiIIjIkk.........
+.kiIIjIk..........
+.kiIIjIk..........
+.kiIIIIk..........
+..kkIIk...........
+...kIIk...........
+...kIkIk..........
+...kakak..........
+...kkkkk..........`);
+S.gardener = spr(KEY, `
+....kkkkk.......
+...kOOoooк......
+.kkOOoooookk....
+kOOOoooooooook..
+.kkkkkkkkkkkk...
+..kfFFkFkk......
+..kfFFFwwk......
+..kdffffk.......
+.kGuuUkkk...k...
+kGuuuukfFkkJk...
+kGuuUuukkkJjk...
+kGuuuuk.kJjjkk..
+kkGuuk..kkjjkJk.
+.kGuuk....kk.kk.
+.kbkbk..........
+.kbkbk..........
+.kakakk.........
+.kkkkkk.........`.replace(/к/g, 'k'));
+S.smith0 = spr(KEY, `
+.........kkk....
+........kJJjk...
+...kkkk..kojk...
+..kIIIIk.koikk..
+..kfFFkk.kok....
+..kfFFwk.kok....
+..kwwwwkkfk.....
+.kbBwwkBfk......
+kbBOBBBkk.......
+kbBOBBk.........
+kbBOBBk.........
+.kbBBbk.........
+.kIkIk..........
+.kIkIk..........
+.kakakk.........
+.kkkkkk.........`);
+S.smith1 = spr(KEY, `
+................
+................
+...kkkk.........
+..kIIIIk........
+..kfFFkk........
+..kfFFwk........
+..kwwwwk........
+.kbBwwBkkk.kkk..
+kbBOBBBBfkkJJjk.
+kbBOBBkkfoookjk.
+kbBOBBk.kkkkjjk.
+.kbBBbk....kkk..
+.kIkIk..........
+.kIkIk..........
+.kakakk.........
+.kkkkkk.........`);
+S.pigeon0 = spr(KEY, `
+..kkk....
+.kjIJk...
+.kjJJ4k..
+.kjjk....
+kijjjk...
+kijjjjk..
+.kiiijjk.
+..kkkkk..
+...3.3...`);
+S.pigeon1 = spr(KEY, `
+.........
+..kkk....
+.kjIJk...
+kijJJ4k..
+kijjjk...
+kijjjjk..
+.kiiijjk.
+..kkkkk..
+...3.3...`);
+S.boat = spr(KEY, `
+...............kk................
+..............kOk................
+..............kOk................
+..............kOk................
+..............kOk................
+.kk...........kOk............kkk.
+kooBBkkkkkkkkkkkkkkkkkkkkkkkkBook
+.kboooooooooooooooooooooooooBBbk.
+..kbBBBBBBBBBBBBBBBBBBBBBBBBBbk..
+...kabbbbbbbbbbbbbbbbbbbbbbbak...
+....kkkkkkkkkkkkkkkkkkkkkkkkk....`);
+S.butter0 = spr(KEY, `
+Pt.tP
+PTkTP
+.tkt.
+.P.P.`);
+S.butter1 = spr(KEY, `
+.t.t.
+.TkT.
+.tkt.
+..k..`);
+
+/* ───────── procedural pieces that would be silly to type ───────── */
+const ramp = n => [0, 1, 2, 3, 4].map(i => C[n + i]);
+S.rock = (() => {                                       // a clock weight: iron cylinder, brass bands, engraved XII
+  const s = mkspr(16, 16), ir = ramp('ir'), bs = ramp('bs'), sh = [1, 3, 4, 3, 3, 2, 2, 2, 2, 2, 1, 1, 1, 0];
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const edge = x === 0 || x === 15 || y === 15 || y === 0, corner = (x < 1 || x > 14) && (y < 1 || y > 14);
+    if (corner) continue; let c;
+    if (edge) c = C.ink0; else { const k = sh[x - 1]; c = y < 4 || y > 11 ? (y === 3 || y === 12 ? C.ink0 : bs[clamp(k + (y === 1 ? 1 : 0), 0, 4)]) : ir[clamp(k + ((y === 4) ? -1 : 0), 0, 4)]; }
+    s.d[y * 16 + x] = c;
+  }
+  const num = ['x.x.x.x', 'x.x.x.x', '.x..x.x', 'x.x.x.x', 'x.x.x.x']; num.forEach((r, j) => { for (let i = 0; i < 7; i++) if (r[i] === 'x') s.d[(6 + j) * 16 + 4 + i] = C.bs3; });
+  return s;
+})();
+function gear(cx, cy, r, teeth, ang, ram, hub = 1, bg = 0) {
+  const R = r + 3, ri = r * .66;
+  for (let y = -R; y <= R; y++) for (let x = -R; x <= R; x++) {
+    const X = cx + x, Y = cy + y; if (X < 0 || Y < 0 || X >= W || Y >= H) continue;
+    const d = Math.hypot(x, y); if (d > R) continue; const a = Math.atan2(y, x) - ang, tt = ((a / TAU * teeth) % 1 + 1) % 1;
+    const rim = r + (tt < .5 ? 2.6 : 0); if (d > rim) continue;
+    let c; const lit = (-x - y) / (R * 1.4);
+    if (d > rim - 1) c = ram[0];
+    else if (d > ri) c = ram[clamp(Math.round(2 + lit * 1.8 + (d > r - 1 ? .6 : 0) - (d < ri + 1.2 ? 1 : 0)), 1, 4)];
+    else if (d < r * .24 + 1) c = d < r * .1 + .6 ? ram[0] : ram[clamp(Math.round(2.4 + lit * 1.5), 1, 4)];
+    else { const sp = ((a / TAU * (r > 16 ? 6 : 4)) % 1 + 1) % 1; if (Math.abs(sp - .5) * d * (r > 16 ? 1.05 : 1.57) < (r > 16 ? 2.1 : 1.2) / 1) c = ram[clamp(Math.round(1.6 + lit), 1, 3)]; else continue; }
+    fb[Y * W + X] = c;
+  }
+}
+
+/* ───────── lettering ───────── */
+const GLYPH = {}; const GH = 9;
+`A.xx.;x..x;x..x;xxxx;x..x;x..x;x..x|Bxxx.;x..x;x..x;xxx.;x..x;x..x;xxx.|C.xx.;x..x;x...;x...;x...;x..x;.xx.|Dxxx.;x..x;x..x;x..x;x..x;x..x;xxx.|Exxxx;x...;x...;xxx.;x...;x...;xxxx|Fxxxx;x...;x...;xxx.;x...;x...;x...|G.xx.;x..x;x...;x.xx;x..x;x..x;.xxx|Hx..x;x..x;x..x;xxxx;x..x;x..x;x..x|Ixxx;.x.;.x.;.x.;.x.;.x.;xxx|J..xx;...x;...x;...x;...x;x..x;.xx.|Kx..x;x..x;x.x.;xx..;x.x.;x..x;x..x|Lx...;x...;x...;x...;x...;x...;xxxx|Mx...x;xx.xx;x.x.x;x.x.x;x...x;x...x;x...x|Nx...x;xx..x;xx..x;x.x.x;x..xx;x..xx;x...x|O.xx.;x..x;x..x;x..x;x..x;x..x;.xx.|Pxxx.;x..x;x..x;xxx.;x...;x...;x...|Q.xx.;x..x;x..x;x..x;x..x;x.x.;.x.x|Rxxx.;x..x;x..x;xxx.;x.x.;x..x;x..x|S.xxx;x...;x...;.xx.;...x;...x;xxx.|Txxxxx;..x..;..x..;..x..;..x..;..x..;..x..|Ux..x;x..x;x..x;x..x;x..x;x..x;.xx.|Vx...x;x...x;x...x;.x.x.;.x.x.;.x.x.;..x..|Wx...x;x...x;x...x;x.x.x;x.x.x;xx.xx;x...x|Xx...x;.x.x.;.x.x.;..x..;.x.x.;.x.x.;x...x|Yx...x;x...x;.x.x.;..x..;..x..;..x..;..x..|Zxxxx;...x;..x.;..x.;.x..;x...;xxxx|a;;.xx.;...x;.xxx;x..x;.xxx|bx...;x...;xxx.;x..x;x..x;x..x;xxx.|c;;.xx;x..;x..;x..;.xx|d...x;...x;.xxx;x..x;x..x;x..x;.xxx|e;;.xx.;x..x;xxxx;x...;.xxx|f.xx;x..;xxx;x..;x..;x..;x..|g;;.xxx;x..x;x..x;x..x;.xxx;...x;.xx.|hx...;x...;xxx.;x..x;x..x;x..x;x..x|ix;;x;x;x;x;x|j.x;;.x;.x;.x;.x;.x;.x;x.|kx...;x...;x..x;x.x.;xx..;x.x.;x..x|lx.;x.;x.;x.;x.;x.;.x|m;;xxxx.;x.x.x;x.x.x;x.x.x;x.x.x|n;;xxx.;x..x;x..x;x..x;x..x|o;;.xx.;x..x;x..x;x..x;.xx.|p;;xxx.;x..x;x..x;x..x;xxx.;x...;x...|q;;.xxx;x..x;x..x;x..x;.xxx;...x;...x|r;;x.x;xx.;x..;x..;x..|s;;.xxx;x...;.xx.;...x;xxx.|t.x.;.x.;xxx;.x.;.x.;.x.;..x|u;;x..x;x..x;x..x;x..x;.xxx|v;;x...x;x...x;.x.x.;.x.x.;..x..|w;;x...x;x...x;x.x.x;x.x.x;.x.x.|x;;x..x;x..x;.xx.;x..x;x..x|y;;x..x;x..x;x..x;x..x;.xxx;...x;.xx.|z;;xxxx;...x;.xx.;x...;xxxx|0.xx.;x..x;x..x;x..x;x..x;x..x;.xx.|1.x;xx;.x;.x;.x;.x;.x|2.xx.;x..x;...x;..x.;.x..;x...;xxxx|3.xx.;x..x;...x;.xx.;...x;x..x;.xx.|4...x;..xx;.x.x;x..x;xxxxx;...x;...x|5xxxx;x...;xxx.;...x;...x;x..x;.xx.|6.xx.;x...;xxx.;x..x;x..x;x..x;.xx.|7xxxx;...x;..x.;..x.;.x..;.x..;.x..|8.xx.;x..x;x..x;.xx.;x..x;x..x;.xx.|9.xx.;x..x;x..x;x..x;.xxx;...x;.xx.|.;;;;;;x|,;;;;;;.x;x.|!x;x;x;x;x;;x|?xxx.;...x;...x;.xx.;.x..;;.x..|'x;x|-;;;xxx|:;;x;;;;x|/..x;..x;.x.;.x.;.x.;x..;x..|(.x;x.;x.;x.;x.;x.;.x|)x.;.x;.x;.x;.x;.x;x.|+;;.x.;xxx;.x.|%x..x;x..x;..x.;.x..;.x..;x..x;x..x`
+  .split('|').forEach(g => { const rows = g.slice(1).split(';'), w = Math.max(...rows.map(r => r.length)); GLYPH[g[0]] = { w, rows }; });
+GLYPH[' '] = { w: 2, rows: [] };
+const textW = (t, sp = 1) => [...t].reduce((a, c) => a + (GLYPH[c] || GLYPH['?']).w + sp, -sp);
+/* al 0 left, .5 centre, 1 right; sh = shadow colour */
+function text(t, x, y, c, al = 0, sh = 0, l = 0, sp = 1, wave = null) {
+  x = Math.round(x - textW(t, sp) * al); y |= 0;
+  const dot = (X, Y, k) => l ? pxl(X, Y, k, l) : px(X, Y, k);
+  let n = 0;
+  for (const ch of t) {
+    const g = GLYPH[ch] || GLYPH['?'], yy = y + (wave ? wave(n) : 0); n++;
+    if (sh) g.rows.forEach((r, j) => { for (let i = 0; i < r.length; i++) if (r[i] === 'x') { dot(x + i, yy + j + 1, sh); dot(x + i + 1, yy + j + 1, sh); } });
+    g.rows.forEach((r, j) => { for (let i = 0; i < r.length; i++) if (r[i] === 'x') dot(x + i, yy + j, c); });
+    x += g.w + sp;
+  }
+}
+/* roman numerals with serifs, for the dial and the hour cards */
+const RN = {
+  I: ['xxxx', '.xx.', '.xx.', '.xx.', '.xx.', '.xx.', '.xx.', '.xx.', 'xxxx'],
+  V: ['xxx.xxx', '.xx..x.', '.xx..x.', '..xx.x.', '..xx.x.', '..xxx..', '...xx..', '...x...', '...x...'],
+  X: ['xxx.xxx', '.xx..x.', '.xxx.x.', '..xxx..', '..xxx..', '..xxx..', '.x.xxx.', '.x..xx.', 'xxx.xxx'],
+};
+const ROMAN = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
+const romanW = n => [...ROMAN[n]].reduce((a, c) => a + RN[c][0].length + 1, -1);
+function roman(n, x, y, c, k = 1, sh = 0) {
+  x = Math.round(x - romanW(n) * k / 2); y = Math.round(y - 4.5 * k);
+  for (const pass of sh ? [1, 0] : [0]) { let X = x + pass; for (const ch of ROMAN[n]) { RN[ch].forEach((r, j) => { for (let i = 0; i < r.length; i++) if (r[i] === 'x') rect(X + i * k, y + j * k + pass, k, k, pass ? sh : c); }); X += (RN[ch][0].length + 1) * k; } }
+}
+/* logo: cut from strokes, then shaded like cast brass; the I is a candle, the O is a dial */
+const LOGO = (() => {
+  const w = 262, h = 64, s = mkspr(w, h), m = new Uint8Array(w * h), y0 = 18, y1 = 49, mid = (y0 + y1) / 2;
+  const dot = (x, y) => { x = Math.round(x); y = Math.round(y); if (x >= 0 && y >= 0 && x < w && y < h) m[y * w + x] = 1; };
+  const box = (x, y, a, b) => { for (let j = 0; j < b; j++) for (let i = 0; i < a; i++) dot(x + i, y + j); };
+  const diag = (xa, ya, xb, yb, t) => { for (let i = 0; i <= 90; i++) box(Math.round(lerp(xa, xb, i / 90)), Math.round(lerp(ya, yb, i / 90)), t, 1); };
+  const WW = x => { diag(x + 3, y0, x + 11, y1, 6); diag(x + 19, y0 + 5, x + 13, y1, 3); diag(x + 17, y0 + 5, x + 25, y1, 6); diag(x + 35, y0, x + 27, y1, 3); box(x - 1, y0, 13, 2); box(x + 30, y0, 11, 2); box(x + 15, y0 + 5, 9, 2); };
+  const CC = x => { for (let y = -16; y <= 16; y++) for (let X = -13; X <= 13; X++) { const o = (X / 13.4) ** 2 + (y / 16.2) ** 2, q = ((X - 1.5) / 7.4) ** 2 + (y / 13.4) ** 2; if (o > 1 || q < 1 || (X > 5 && Math.abs(y) < 8)) continue; dot(x + 13 + X, mid + y); } box(x + 22, y0 + 1, 3, 9); box(x + 22, y1 - 8, 3, 7); };
+  const KK = x => { box(x + 3, y0, 6, y1 - y0 + 1); box(x, y0, 12, 2); box(x, y1 - 1, 12, 2); diag(x + 23, y0, x + 9, y0 + 18, 3); diag(x + 12, y0 + 12, x + 22, y1, 6); box(x + 17, y0, 12, 2); box(x + 18, y1 - 1, 14, 2); };
+  const TT = x => { box(x + 12, y0, 6, y1 - y0 + 1); box(x, y0, 30, 3); box(x, y0, 3, 9); box(x + 27, y0, 3, 9); box(x + 8, y1 - 1, 14, 2); };
+  WW(2); const ix = 48; box(ix - 4, y1 - 1, 16, 2); box(ix - 2, y1 - 3, 12, 2); CC(64); KK(93); TT(126); const ox = 172, oy = Math.round(mid); CC(190); KK(219);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    if (!m[y * w + x]) { let near = 0; for (let j = -1; j <= 2; j++) for (let i = -1; i <= 1; i++) if (y - j >= 0 && y - j < h && x - i >= 0 && x - i < w && m[(y - j) * w + x - i]) near = 1; if (near) s.d[y * w + x] = C.ink0; continue; }
+    const up = m[(y - 1) * w + x], lf = m[y * w + x - 1], dn = m[(y + 1) * w + x], rt = m[y * w + x + 1], f = (y - y0) / (y1 - y0);
+    let k = !up || !lf ? 4 : !dn || !rt ? 1 : f < .3 ? 3 : f < .52 ? (f > .44 && ((x + y) & 1) ? 2 : 3) : f < .8 ? 2 : ((x + y) & 1 && f > .84 ? 1 : 2);
+    s.d[y * w + x] = C['bs' + k];
+  }
+  // the candle that stands in for the I, with wax running down it
+  const wax = ['sk3', 'sk3', 'sk2', 'sk2', 'sk2', 'sk1', 'sk0'];
+  for (let y = y0 + 1; y < y1 - 2; y++) for (let x = -1; x <= 8; x++) { const drip = (x === -1 && y < y0 + 9) || (x === 8 && y > y0 + 2 && y < y0 + 15) || (x === 0 && y > y0 + 19); const c = x === -1 || x === 8 ? (drip ? C.sk2 : C.ink0) : C[wax[clamp(x, 0, 6)]]; s.d[y * w + ix + x] = c; }
+  for (let x = 0; x < 8; x++) s.d[y0 * w + ix + x] = C.sk3; s.d[(y0 - 1) * w + ix + 3] = C.ink0; s.d[(y0 - 1) * w + ix + 4] = C.ink0; s.d[(y0 - 2) * w + ix + 4] = C.ink1;
+  return { w, h, s, ix, ox, oy, y0, y1 };
+})();
+
+/* ───────── baked level art: every wall is painted pixel by pixel once ───────── */
+function bake(L) {
+  const w = L.g.w * T, h = L.g.h * T, g = L.g, act = L.act, fg = new Uint8Array(w * h), bw = new Uint8Array(w * h), seed = L.n * 101;
+  const sol = (x, y) => { if (y < 0) return 0; if (x < 0) x = 0; if (x >= w) x = w - 1; if (y >= h) y = h - 1; return g.d[(y >> 3) * g.w + (x >> 3)] === 1 ? 1 : 0; };
+  const F = (x, y, c) => { if (x >= 0 && y >= 0 && x < w && y < h) fg[y * w + x] = c; }, B = (x, y, c) => { x |= 0; y |= 0; if (x >= 0 && y >= 0 && x < w && y < h) bw[y * w + x] = c; };
+  const Bbox = (x, y, a, b, c) => { for (let j = 0; j < b; j++) for (let i = 0; i < a; i++) B(x + i, y + j, c); };
+  const Bget = (x, y) => x >= 0 && y >= 0 && x < w && y < h ? bw[y * w + x] : 0;
+  /* distances to open air */
+  const D = new Uint8Array(w * h), dt = new Uint8Array(w * h), db = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = y * w + x; if (!sol(x, y)) { D[i] = 0; continue; } dt[i] = y ? Math.min(250, dt[i - w] + 1) : 99; D[i] = Math.min(250, 1 + Math.min(y ? D[i - w] : 99, x ? D[i - 1] : 99, y && x ? D[i - w - 1] : 99, y && x < w - 1 ? D[i - w + 1] : 99)); }
+  for (let y = h - 1; y >= 0; y--) for (let x = w - 1; x >= 0; x--) { const i = y * w + x; if (!sol(x, y)) continue; db[i] = y < h - 1 ? Math.min(250, db[i + w] + 1) : 99; D[i] = Math.min(D[i], 1 + Math.min(y < h - 1 ? D[i + w] : 99, x < w - 1 ? D[i + 1] : 99, y < h - 1 && x ? D[i + w - 1] : 99, y < h - 1 && x < w - 1 ? D[i + w + 1] : 99)); }
+  const R = n => ramp(n), br = R('br'), rf = R('rf'), gs = R('gs'), lf = R('lf'), wd = R('wd'), ir = R('ir'), bs = R('bs');
+  const gl = [0, 1, 2, 3].map(i => C['gl' + i]);
+
+  /* ── solid ground ── */
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x; if (!sol(x, y)) continue; const d = D[i], t = dt[i], u = db[i]; let c;
+    if (act === 1) {
+      const row = Math.floor(y / 5), bx = x + (row & 1) * 5 + Math.floor(hash(row, 3, seed) * 3), b = Math.floor(bx / 10), hb = hash(b, row, seed), fx = bx % 10, fy = y % 5;
+      let k = 2 + (hb > .72 ? 1 : hb < .3 ? -1 : 0) - (d > 12 ? 1 : 0) - (d > 24 ? 1 : 0); if (fy === 0 && fx > 0) k++; if (fx === 9 || fy === 4) k -= 2; if (hash(x, y, seed) > .965) k--;
+      c = d > 38 && hb < .8 ? C.ink0 : d > 30 && hb < .55 ? C.ink1 : br[clamp(k, 0, 4)];
+      if (t < 9 && t <= D[i] + 30 && t > 0) {
+        if (t === 1) c = (x + 1) % 6 === 0 ? rf[2] : rf[4]; else if (t < 8) { const r = t < 5 ? 0 : 1, sx = (x + r * 3) % 6, sy = r ? t - 5 : t - 2, edge = sy === 2 ? (sx === 0 || sx === 5 ? 2 : 1) : 0; const kk = edge ? 3 - edge * 1 - 0 : (sx === 0 ? 1 : sx < 3 ? 3 : 2); c = rf[clamp(kk - r + (hash(Math.floor((x + r * 3) / 6), r, seed) > .8 ? 1 : 0), 0, 4)]; if (edge === 2) c = rf[0]; } else c = C.ink0;
+      }
+    } else if (act === 2) {
+      const row = Math.floor(y / 11), sw = 18 + Math.floor(hash(row, 1, seed) * 8), bx = x + Math.floor(hash(row, 2, seed) * 20), b = Math.floor(bx / sw), hb = hash(b, row, seed), fx = bx % sw, fy = y % 11;
+      let k = 2 + (hb > .7 ? 1 : 0) - (d > 14 ? 1 : 0) - (d > 28 ? 1 : 0); if (fy === 0 || fx === 0) k++; if (fx === sw - 1 || fy === 10) k -= 2; if (hash(x, y, seed) > .97) k--; if (hash(x >> 1, y >> 1, seed) > .985) k++;
+      const cr = Math.abs((fx - sw / 2) - Math.sin(fy * .9 + hb * 9) * 2); if (hb < .22 && cr < .8 && fy > 1) k = 0;
+      c = d > 40 && hb < .75 ? C.ink0 : d > 32 && hb < .5 ? C.ink1 : gs[clamp(k, 0, 4)];
+      const mo = vnoise(x / 9, seed) * 9 + vnoise(x / 3, seed + 4) * 3; if (hb > .55 && d < 26 && vnoise((x + y) / 7, seed + 9) > .72 && dith(x, y) > .4) c = lf[k > 2 ? 2 : 1];
+      if (t > 0 && t < mo + 1 && t < 12) c = t === 1 ? lf[hash(x, 1, seed) > .4 ? 4 : 3] : t < mo * .45 ? lf[3 - (hash(x, y, seed) > .7 ? 1 : 0)] : t < mo * .8 ? lf[2] : lf[1];
+      else if (t > 0 && t < mo + 2.6 && t < 13) c = C.ink0;
+    } else {
+      const col = Math.floor(x / 12), fx = x % 12, hb = hash(col, 5, seed), pl = Math.floor((y + hb * 40) / 34), hp = hash(col, pl, seed), fy = Math.floor((y + hb * 40) % 34);
+      let k = 2 + (hp > .7 ? 1 : 0) - (d > 12 ? 1 : 0) - (d > 24 ? 1 : 0); if (fx === 0) k = 0; if (fx === 1) k++; if (fx === 11) k--; if (fy === 0) k = 0; if (fy === 1) k++;
+      if (Math.sin(y * .22 + Math.sin(fx * .8 + hp * 20) * 2 + hp * 30) > .86 && fx > 1) k--; if ((fx === 3 || fx === 9) && (fy === 4 || fy === 30)) k = 4;
+      c = d > 36 && hp < .8 ? C.ink0 : d > 28 && hp < .5 ? C.ink1 : wd[clamp(k, 0, 4)];
+      if (t > 0 && t < 8) { c = t === 1 ? bs[4] : t === 2 ? bs[3] : t === 3 ? bs[2] : t === 4 ? C.ink0 : t < 7 ? (x % 14 < 2 ? bs[t === 5 ? 3 : 1] : wd[t === 5 ? 3 : 2]) : C.ink0; if (t === 2 && x % 7 === 0) c = bs[1]; }
+      if (u > 0 && u < 4 && d < 5) c = u === 1 ? C.ink0 : u === 2 ? bs[2] : bs[1];
+    }
+    if (d === 1 && t !== 1) c = C.ink0; else if (d === 2 && t > 8 && act !== 3 && x && !sol(x - 2, y)) c = (act === 1 ? br : gs)[3];
+    fg[i] = c;
+  }
+  /* eaves, grass blades and vines spill past the edges of the walls */
+  for (let ty = 0; ty < g.h; ty++) for (let tx = 0; tx < g.w; tx++) {
+    if (g.d[ty * g.w + tx] !== 1) continue; const X = tx * T, Y = ty * T, top = !sol(X, Y - 1), lft = !sol(X - 1, Y), rgt = tx < g.w - 1 && !sol(X + 8, Y), bot = ty < g.h - 1 && !sol(X, Y + 8);
+    if (act === 1) {
+      if (top) for (const [on, s] of [[lft && tx, -1], [rgt, 1]]) if (on) for (let j = 0; j < 8; j++) for (let i = 0; i < 3; i++) { const x = s < 0 ? X - 1 - i : X + 8 + i; if (j > 6 - (i === 2 ? 2 : 0)) { if (j === 7) F(x, Y + j, C.ink0); continue; } F(x, Y + j, i === 2 ? C.ink0 : j === 0 ? rf[3] : j === 3 || j === 6 ? rf[0] : rf[2 - (j > 3 ? 1 : 0)]); }
+      if (bot) for (let i = 0; i < 8; i++) { const n = hash(X + i, Y, seed) > .8 ? 1 + hash(X + i, 2, seed) * 5 : 0; for (let j = 0; j < n; j++) F(X + i, Y + 8 + j, j > n - 2 ? br[1] : C.ink0); }
+    } else if (act === 2) {
+      if (top) for (let i = 0; i < 8; i++) { const r = hash(X + i, 5, seed), n = r > .86 ? 4 + r * 3 : r > .55 ? 2 : r > .3 ? 1 : 0; for (let j = 1; j <= n; j++) F(X + i + (j > 3 ? (r > .93 ? 1 : -1) : 0), Y - j, lf[j > n - 1 ? 4 : j > 1 ? 3 : 2]); }
+      if (bot || (lft && tx) || rgt) for (let i = 0; i < 8; i++) { const on = bot ? hash(X + i, 6, seed) > .66 : (lft && tx && i < 2 && hash(X, Y >> 4, seed) > .4) || (rgt && i > 5 && hash(X + 9, Y >> 4, seed) > .4); if (!on || (!bot && !top)) continue; const n = 5 + hash(X + i, 7, seed) * 22; const x0 = bot ? X + i : lft && i < 2 ? X - 1 - i : X + 2 + i; for (let j = 0; j < n; j++) { const x = Math.round(x0 + Math.sin(j * .35 + i) * 1.1), y = (bot ? Y + 8 : Y) + j; if (!sol(x, y)) { F(x, y, lf[j > n - 3 ? 3 : 1]); if (j % 4 === 2) F(x + (j % 8 < 4 ? 1 : -1), y, lf[2 + (hash(i, j, seed) > .6 ? 1 : 0)]); } } }
+    } else if (top) for (const [on, s] of [[lft && tx, -1], [rgt, 1]]) if (on) for (let j = 0; j < 4; j++) for (let i = 0; i < 2; i++) F(s < 0 ? X - 1 - i : X + 8 + i, Y + j, j === 3 || i === 1 ? C.ink0 : bs[4 - j]);
+  }
+  /* windows set into deep walls */
+  if (act === 1) for (let y = 12; y < h - 30; y += 34) for (let x = 14; x < w - 20; x += 30) {
+    const X = x + Math.floor(hash(x, y, seed) * 8), Y = y + Math.floor(hash(y, x, seed) * 8); if (hash(X, Y, seed) < .35) continue; let ok = 1;
+    for (let j = -11; j < 24 && ok; j += 3) for (let i = -5; i < 15; i += 3) if (!sol(X + i, Y + j) || Y + j >= h) { ok = 0; break; } if (!ok) continue;
+    const lit = hash(X, Y, seed + 1) > .5; for (let j = 0; j < 17; j++) for (let i = 0; i < 11; i++) { const arch = j < 4 && Math.hypot(i - 5, j - 4.5) > 5.4; if (arch) continue; const e = i === 0 || i === 10 || j === 16 || (j < 5 && Math.hypot(i - 5, j - 4.5) > 4.4), bar = i === 5 || j === 8; F(X + i, Y + j, e ? br[3] : bar ? C.ink0 : lit ? gl[(i + j) % 7 < 2 ? 3 : 2] : gl[(i + j) % 9 < 2 ? 1 : 0]); }
+    for (let i = -1; i < 12; i++) { F(X + i, Y + 17, br[4]); F(X + i, Y + 18, C.ink0); }
+  }
+
+  /* ── what stands behind ── */
+  if (act === 1) {
+    const ba = R('ba'); let x = -20, n = 0;
+    while (x < w) {
+      const bwid = 56 + Math.floor(hash(n, 1, seed) * 60), top = Math.floor(h * .16 + hash(n, 2, seed) * Math.min(h * .3, 74)) + (n % 2) * 10, tone = hash(n, 3, seed) > .5 ? 1 : 0, gab = Math.floor(bwid * (.35 + hash(n, 4, seed) * .18));
+      const cx = x + bwid / 2;
+      for (let y = top - gab; y < h; y++) for (let i = 0; i < bwid; i++) {
+        const X = x + i; if (y < top) { const hw = (y - (top - gab)) / gab * (bwid / 2 + 5); if (Math.abs(X - cx) > hw) continue; const r = Math.floor(y / 4), sx = (X + (r & 1) * 3 + 600) % 6, sy = y % 4; B(X, y, Math.abs(X - cx) > hw - 2 ? ba[3] : sy === 3 || sx === 0 ? ba[0] : ba[1 + (hash(Math.floor((X + (r & 1) * 3) / 6), r, seed) > .75 ? 1 : 0)]); continue; }
+        const beam = i < 3 || i > bwid - 4 || (y - top) % 44 < 3 || Math.abs(i - bwid / 2) < 1.5 || (Math.abs(((i * 1.0) % (bwid / 2)) / (bwid / 2) * 41 + 3 - (y - top) % 44) < 1.6 && Math.floor((y - top) / 44) % 2 === (i < bwid / 2 ? 0 : 1));
+        const f = (y - top) / h; B(X, y, beam ? ((i === 1 || (y - top) % 44 === 0) ? ba[1] : ba[0]) : ba[clamp(1 + tone + (hash(X >> 1, y >> 1, seed) > .9 ? 1 : 0) - (f > .62 ? 1 : 0) - (vnoise((X + y * .4) / 13, seed + n) > .74 ? 1 : 0), 0, 3)]);
+      }
+      for (let y = top + 12; y < h - 12; y += 44) for (let k = 0; k < 2; k++) { const X = Math.round(x + (k ? bwid * .75 : bwid * .25) - 7), ltt = hash(X, y, seed) > .45; for (let j = 0; j < 20; j++) for (let i = 0; i < 14; i++) { const e = i === 0 || i === 13 || j === 0 || j === 19; B(X + i, y + j, e ? ba[4] : i === 7 || i === 6 || j === 9 ? ba[0] : ltt ? gl[(i + j) % 6 < 2 ? 2 : 1] : gl[0]); } for (let j = -1; j < 21; j++) for (let i = 0; i < 4; i++) { B(X - 5 + i, y + j, i === 0 || i === 3 ? ba[0] : ba[j % 3 ? 3 : 1]); B(X + 15 + i, y + j, i === 0 || i === 3 ? ba[0] : ba[j % 3 ? 3 : 1]); } if (ltt && hash(X, y, seed + 2) > .5) { const px0 = X + 3 + Math.floor(hash(X, 9, seed) * 5); for (let j = 0; j < 8; j++) for (let i = -2; i <= 2; i++) if ((j < 4 && Math.hypot(i, j - 2) < 2.3) || j >= 4) B(px0 + i, y + 11 + j, ba[0]); } }
+      const chx = Math.round(x + bwid * (hash(n, 5, seed) > .5 ? .22 : .7)); Bbox(chx, top - gab * .75, 9, gab * .5, ba[1]); for (let j = 0; j < gab * .5; j++) for (let i = 0; i < 9; i++) if ((j + (i > 4 ? 2 : 0)) % 4 === 0) B(chx + i, top - gab * .75 + j, ba[0]); Bbox(chx - 1, top - gab * .75 - 3, 11, 3, ba[3]);
+      x += bwid + (hash(n, 6, seed) > .62 ? 14 + hash(n, 7, seed) * 30 : -2); n++;
+    }
+  } else if (act === 2) {
+    const bb = R('bb');
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const px0 = ((x % 44) + (y % 52) * .6); if (px0 > 40 && px0 < 45 && dith(x, y) > .45) B(x, y, gl[0]); else if (px0 > 49 && px0 < 51 && dith(x, y) > .3) B(x, y, gl[0]); }
+    /* frosted panes catch the light that clear ones let through */
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const f = hash(Math.floor((x - 18) / 44), Math.floor((y - 26) / 52), seed + 3); if (f > .42 && dith(x, y) < .28 + f * .42 + (vnoise((x + y) / 14, seed) - .5) * .3 && !Bget(x, y)) B(x, y, f > .8 ? bb[2] : bb[1]); }
+    /* big leaves pressed against the glass */
+    const leaf = (x, y, a, len, wid, c0, c1) => { for (let t = 0; t <= 1; t += .5 / len) { const cx = x + Math.cos(a) * len * t, cy = y + Math.sin(a) * len * t + t * t * len * .25, ww = wid * Math.sin(Math.PI * Math.pow(t, .7)); for (let k = -ww; k <= ww; k += .5) { const X = cx - Math.sin(a) * k, Y = cy + Math.cos(a) * k; B(X, Y, Math.abs(k) < .6 ? c1 : (Math.floor(t * len / 3) + (k > 0 ? 1 : 0)) % 4 === 0 && Math.abs(k) > ww * .3 ? 0 : Math.abs(k) > ww - 1 ? C.bb0 : c0); } } };
+    for (let i = 0; i < w / 15; i++) { const x = hash(i, 1, seed) * w, base = h - 6 - hash(i, 2, seed) * h * .45, n = 3 + hash(i, 3, seed) * 4, big = 16 + hash(i, 4, seed) * 30; for (let y = base; y < h; y++) { B(x, y, bb[1]); B(x + 1, y, bb[0]); } for (let k = 0; k < n; k++) leaf(x, base + k * 5, -Math.PI / 2 + (k / (n - 1) - .5) * 2.7, big * (.7 + hash(i, k, seed) * .5), 3 + big * .13, bb[hash(i, k, 9) > .5 ? 1 : 2], bb[hash(i, k, 9) > .5 ? 2 : 3]); }
+    for (let x = 18; x < w; x += 44) for (let y = 0; y < h; y++) { B(x, y, bb[0]); B(x + 1, y, bb[3]); B(x + 2, y, bb[2]); B(x + 3, y, bb[0]); if (y % 52 === 26) Bbox(x - 2, y, 8, 5, bb[2]), Bbox(x - 1, y + 1, 6, 1, bb[4]); }
+    for (let y = 26; y < h; y += 52) for (let x = 0; x < w; x++) { B(x, y, bb[0]); B(x, y + 1, bb[3]); B(x, y + 2, bb[1]); B(x, y + 3, bb[0]); }
+    for (let x0 = 20; x0 < w; x0 += 88) for (let a = 0; a <= Math.PI; a += .008) for (let k = 0; k < 4; k++) { const r = 44 - k; B(x0 + 43 - Math.cos(a) * r, 52 - Math.sin(a) * r * .9 + 26 - 0, [bb[0], bb[3], bb[2], bb[0]][k]); }
+    for (let i = 0; i < w / 120; i++) { const x = 40 + i * 118 + hash(i, 8, seed) * 40, n = 26 + hash(i, 9, seed) * 50; for (let y = 0; y < n; y++) if (y % 3) B(x, y, bb[3]); for (let j = 0; j < 9; j++) for (let k = -8 + (j >> 1); k <= 8 - (j >> 1); k++) B(x + k, n + j, j === 0 ? bb[4] : bb[(k + 9) % 4 ? 1 : 0]); for (let v = -7; v <= 7; v += 2) { const m = 6 + hash(v + 9, i, seed) * 20; for (let y = 0; y < m; y++) { B(x + v + Math.sin(y * .4 + v) * 1.4, n + y - 3, bb[y % 5 === 0 ? 4 : 2]); } } }
+  } else {
+    const bc = R('bc');
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const row = Math.floor(y / 9), sw = 20, bx = x + (row & 1) * 10, b = Math.floor(bx / sw), hb = hash(b, row, seed), fx = bx % sw, fy = y % 9; let k = 1 + (hb > .74 ? 1 : 0); if (fy === 0 && fx) k++; if (fx === 0 || fy === 8) k = 0; if (hb < .12) k = 0; if (hash(x, y, seed) > .97) k = Math.max(0, k - 1); B(x, y, bc[k]); }
+    for (let x = 34; x < w; x += 96) for (let y = 0; y < h; y++) for (let i = 0; i < 9; i++) B(x + i, y, i === 0 || i === 8 ? C.bc0 : i === 1 ? bc[4] : Math.sin(y * .3 + i) > .9 ? bc[1] : i < 5 ? bc[3] : bc[2]);
+    for (let y = 40; y < h; y += 88) for (let x = 0; x < w; x++) for (let j = 0; j < 8; j++) B(x, y + j, j === 0 || j === 7 ? C.bc0 : j === 1 ? bc[4] : Math.sin(x * .23 + j) > .92 ? bc[1] : j < 5 ? bc[3] : bc[2]);
+    for (let y = 40; y < h; y += 88) for (let x = 34; x < w; x += 96) for (let k = 0; k < 24; k++) for (let j = 0; j < 6; j++) { const c = j === 0 || j === 5 ? C.bc0 : j === 1 ? bc[4] : bc[2]; B(x + 8 + k, y + 7 + 24 - k + j - 4, c); B(x - k, y + 7 + 24 - k + j - 4, c); }
+    /* round windows onto the night */
+    for (let i = 0, x0 = 82; x0 < w - 20; x0 += 96, i++) for (let y0 = 84; y0 < h; y0 += 88) { if (hash(i, y0, seed) < .4) continue; const r = 19; for (let y = -r - 3; y <= r + 3; y++) for (let x = -r - 3; x <= r + 3; x++) { const d = Math.hypot(x, y); if (d > r + 3) continue; B(x0 + x, y0 + y, d > r + 2 ? C.bc0 : d > r ? bc[4] : d > r - 1 ? C.bc0 : Math.abs(x) < 1 || Math.abs(y) < 1 || Math.abs(d - 9) < .8 ? bc[1] : 0); } }
+    for (let i = 0; i < w / 60; i++) { const x = Math.floor(hash(i, 1, seed) * w), n = 30 + hash(i, 2, seed) * h * .5, y0 = Math.floor(hash(i, 3, seed) * h * .5); for (let y = 0; y < n; y++) { const q = y % 6; if (q < 4) { B(x - 1, y0 + y, q === 0 || q === 3 ? 0 : bc[4]); B(x + 1, y0 + y, q === 0 || q === 3 ? 0 : bc[3]); B(x, y0 + y, q === 0 || q === 3 ? bc[4] : C.bc0); } else B(x, y0 + y, bc[4]); } }
+  }
+  /* the wall behind is darker where solid things stand in front of it */
+  return { fg, bw, w, h };
+}
+
+/* ── the far away: sky, town and the stopped tower, on wrapping strips ── */
+function makeSky(act) {
+  const w = 640, h = 300, sky = new Uint8Array(W * H), far = new Uint8Array(w * h), mid = new Uint8Array(w * h), sd = act * 77;
+  const P = (b, x, y, c) => { x = ((x | 0) % w + w) % w; y |= 0; if (y >= 0 && y < h) b[y * w + x] = c; };
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const v = (y / H) * 6.2 + .3 + (dith(x, y) - .5) * .9 + (vnoise(x / 40 + y / 22, sd) - .5) * 1.6; sky[y * W + x] = C['sky' + clamp(Math.round(v), 0, 7)]; }
+  const r = RNG(sd + 5); for (let i = 0; i < 90; i++) { const x = r() * W | 0, y = Math.pow(r(), 1.5) * H * .8 | 0, k = r(); sky[y * W + x] = k > .9 ? C.moon0 : k > .6 ? C.moon2 : C.moon3; if (k > .96) { sky[y * W + x + 1] = sky[y * W + x - 1] = C.moon3; if (y) { sky[(y - 1) * W + x] = sky[(y + 1) * W + x] = C.moon3; } } }
+  if (act < 3) { const mx = 300, my = 44, R = 19; for (let y = -R - 9; y <= R + 9; y++) for (let x = -R - 9; x <= R + 9; x++) { const d = Math.hypot(x, y), X = mx + x, Y = my + y; if (X < 0 || Y < 0 || X >= W || Y >= H) continue; if (d < R) { const cr = Math.hypot(x + 6, y - 4) < 4 || Math.hypot(x - 5, y + 6) < 3 || Math.hypot(x - 7, y - 7) < 2.4; sky[Y * W + X] = cr ? C.moon1 : x + y > 12 + dith(X, Y) * 5 ? C.moon1 : C.moon0; } else if (d < R + 8 && dith(X, Y) > (d - R) / 8 + .1) sky[Y * W + X] = C.sky7; } }
+  const roofline = (b, base, amp, c, seed, win) => { let x = 0, n = 0; while (x < w) { const bw = 14 + hash(n, 1, seed) * 26 | 0, t = base - hash(n, 2, seed) * amp | 0, k = hash(n, 3, seed); for (let i = 0; i < bw; i++) { const g = k > .66 ? Math.abs(i - bw / 2) * .9 : k > .33 ? i * .4 : (i > bw * .3 && i < bw * .5 ? -10 : 0); for (let y = t + g | 0; y < h; y++) P(b, x + i, y, y < t + g + 1.2 ? c + 1 : c); } if (win) for (let y = t + 14; y < h - 40; y += 11) for (let i = 4; i < bw - 4; i += 7) if (hash(x + i, y, seed) > .72) { P(b, x + i, y, C.sky7); P(b, x + i + 1, y, C.sky7); P(b, x + i, y + 1, C.sky7); P(b, x + i + 1, y + 1, C.sky6); P(b, x + i, y + 2, C.sky6); P(b, x + i + 1, y + 2, C.sky6); } x += bw; n++; } };
+  roofline(far, 176, 46, C.far1, sd + 1, act === 1);
+  /* the tower */
+  if (act < 3) { const k = act === 1 ? 1 : 1.7, tx = act === 1 ? 196 : 190, top = act === 1 ? 44 : 52, hw = 15 * k, fc = act === 1 ? C.far2 : C.far2;
+    for (let y = top - 34 * k; y < h; y++) for (let x = -hw - 6 * k; x <= hw + 6 * k; x++) { const roof = y < top, hw2 = roof ? (y - (top - 34 * k)) / (34 * k) * (hw + 4 * k) : y < top + 5 * k ? hw + 3 * k : y > top + 40 * k && y < top + 44 * k ? hw + 3 * k : hw; if (Math.abs(x) > hw2) continue; P(far, tx + x, y, x < -hw2 + 2 ? C.far3 : fc); }
+    const cy = top + 22 * k, R = 11 * k; for (let y = -R; y <= R; y++) for (let x = -R; x <= R; x++) { const d = Math.hypot(x, y); if (d > R) continue; P(far, tx + x, cy + y, d > R - 1.3 ? C.far0 : x + y > R * .5 ? C.moon3 : C.moon2); } for (let i = 0; i < 12; i++) { const a = i / 12 * TAU; P(far, tx + Math.cos(a) * (R - 3), cy + Math.sin(a) * (R - 3), C.far0); } for (let i = 0; i < R - 3; i++) { P(far, tx, cy - i, C.far0); if (i < R * .55) P(far, tx + 1, cy - i, C.far0); } }
+  roofline(mid, 214, 40, C.far0, sd + 2, false);
+  if (act === 2) for (let i = 0; i < 40; i++) { const x = hash(i, 1, sd) * w, y = 190 + hash(i, 2, sd) * 40, rr = 8 + hash(i, 3, sd) * 14; for (let b = -rr; b <= rr; b++) for (let a = -rr; a <= rr; a++) if (a * a + b * b < rr * rr * (.75 + .25 * hash(a >> 1, b >> 1, i))) P(mid, x + a, y + b, a + b < -rr * .8 ? C.far1 : C.far0); }
+  return { sky, far, mid, w, h };
+}
+function blitWrap(buf, bw, bh, cx, cy) { for (let y = 0; y < H; y++) { const sy = y + cy; if (sy < 0) continue; const row = Math.min(bh - 1, sy) * bw; let sx = ((cx % bw) + bw) % bw, p = y * W; for (let x = 0; x < W; x++, p++) { const c = buf[row + sx]; if (c) fb[p] = c; if (++sx === bw) sx = 0; } } }
+
+/* ───────── the view: turns a simulation into a picture ───────── */
+const AMB = {
+  1: { n: 380, vx: -26, vy: 250 },                 // rain
+  2: { n: 90, vx: 9, vy: 7 },                      // pollen and petals
+  3: { n: 110, vx: -5, vy: 15 },                   // dust and old snow
+};
+const L_dawn = v => v.L.dawn;
+class View {
+  constructor(sim) {
+    this.sim = sim; const L = sim.L; this.L = L; Object.assign(this, bake(L)); this.sky = makeSky(L.act); this.time = 0; this.parts = [];
+    this.cam = { x: 0, y: 0, lx: 0 }; this.shake = 0; this.dial = 0; this.anim = { run: 0, sq: 0, st: 0, hat: 0, hv: 0, idle: 0, blink: 0, tilt: 0 };
+    this.scarf = Array.from({ length: 8 }, () => ({ x: sim.p.x, y: sim.p.y, ox: sim.p.x, oy: sim.p.y }));
+    const r = RNG(L.n * 13 + 1), a = AMB[L.act]; this.amb = Array.from({ length: a.n }, () => ({ x: r() * (W + 40), y: r() * (H + 40), k: r(), off: 0 }));
+    this.wcol = {}; this.deco = L.deco.map(d => ({ ...d, t: hash(d.x, d.y) * 10 })); this.pop = {}; this.hud = Array(5).fill(0); this.snap = true;
+    this.gears = []; if (L.act === 3) for (let i = 0; i < this.w * this.h / 42000; i++) { const s = L.n * 7; this.gears.push({ x: 30 + hash(i, 1, s) * (this.w - 60), y: 40 + hash(i, 2, s) * (this.h - 90), r: 15 + hash(i, 3, s) * 34, t: hash(i, 4, s) * 9, d: hash(i, 5, s) > .5 ? 1 : -1 }); }
+    this.follow(1);
+  }
+  follow(k) {
+    const p = this.sim.p, c = this.cam, l = this.sim.lan;
+    c.lx = lerp(c.lx, p.face * 22 + p.vx * .16, .045);
+    let tx = p.x + 4 + c.lx - W / 2, ty = p.y - H * .56;
+    const lk = p.g && Math.abs(p.vx) < 5 && this.sim.prev && this.sim.prev.d && !l.aim; c.look = lk ? (c.look || 0) + 1 : 0; if (c.look > 22) ty += 62;   // hold down to look down
+    if (l.st && l.st !== 3) { tx = lerp(tx, l.x - W / 2, .18); ty = lerp(ty, l.y - H / 2, .18); }
+    tx = clamp(tx, 0, this.w - W); ty = clamp(ty, 0, this.h - H);
+    c.x = k ? tx : lerp(c.x, tx, .1); c.y = k ? ty : lerp(c.y, ty, Math.abs(ty - c.y) > 40 ? .14 : .08);
+  }
+  add(x, y, vx, vy, life, c, o = {}) { if (this.parts.length < 420) this.parts.push({ x, y, vx, vy, life, max: life, c, g: 0, l: 0, own: 14, dr: .97, ...o }); }
+  burst(x, y, n, sp, c, o = {}) { for (let i = 0; i < n; i++) { const a = Math.random() * TAU, s = sp * (.3 + Math.random() * .7); this.add(x, y, Math.cos(a) * s + (o.bx || 0), Math.sin(a) * s + (o.by || 0), (o.life || 30) * (.6 + Math.random() * .6), Array.isArray(c) ? c[Math.random() * c.length | 0] : c, o); } }
+  /* reactions to what the simulation says happened */
+  react(ev) {
+    const an = this.anim, fl = this.sim.flame > 0 ? [C.fl0, C.fl1, C.fl2] : [C.vi0, C.vi1, C.vi2];
+    for (const [n, x, y, a] of ev) switch (n) {
+      case 'jump': an.sq = -5; for (let i = 0; i < 5; i++) this.add(x, y, (Math.random() - .5) * 50, -Math.random() * 14, 24, C.mo3, { l: LK.g2, own: 10 }); break;
+      case 'land': { an.sq = clamp(a / 34, 3, 7); an.hv += a / 90; const k = clamp(a / 26, 3, 9); for (let i = 0; i < k; i++) this.add(x + (Math.random() - .5) * 8, y, (Math.random() - .5) * 90, -Math.random() * 22, 30, C.mo3, { l: LK.g2, own: 9 }); if (a > 215) this.shake = 3; break; }
+      case 'open': this.burst(x + 2, y + 3, 9, 60, fl, { life: 18 }); an.st = 6; this.ringPop = 1; break;
+      case 'close': for (let i = 0; i < 4; i++) this.add(x + 2, y - 2, (Math.random() - .5) * 10, -16 - Math.random() * 14, 40, C.mo2, { l: LK.g2, own: 40 }); break;
+      case 'swap': this.burst(x + 2, y + 3, 16, 80, fl, { life: 24 }); this.ringPop = 1; break;
+      case 'throw': this.burst(x + 2, y + 3, 6, 40, fl, { life: 16 }); break;
+      case 'clink': if (a > 30) this.burst(x + 2, y + 5, 4, 50, [C.fl1, C.bs4], { life: 14, g: 200 }); break;
+      case 'catch': this.burst(x + 2, y + 3, 8, 55, fl, { life: 16 }); an.st = 5; break;
+      case 'minute': this.burst(x, y, 22, 95, [C.fl0, C.fl1, C.fl1, C.fl2], { life: 36, own: 99 }); this.pop[a] = 26; this.hud[a] = 30; this.shake = 1.5; break;
+      case 'lamp': this.burst(x, y, 26, 90, [C.fl0, C.fl1, C.fl2], { life: 40, own: 99 }); this.shake = 2; break;
+      case 'snap': for (let i = 0; i < 5; i++) this.add(x + (Math.random() - .5) * 7, y + 2, (Math.random() - .5) * 40, -10 - Math.random() * 30, 40, [C.wd2, C.wd3, C.wd1][i % 3], { g: 260 }); break;
+      case 'mend': for (let i = 0; i < 3; i++) this.add(x + (Math.random() - .5) * 8, y + 2, 0, -14, 20, C.vi1); break;
+      case 'shatter': this.shake = 2.5; for (let i = 0; i < 14; i++) this.add(x + (Math.random() - .5) * 14, y + 2, (Math.random() - .5) * 110, -30 - Math.random() * 80, 40, [C.ir3, C.ir2, C.bs3, C.mo2][i % 4], { g: 330 }); break;
+      case 'thud': this.shake = 2.5; for (let i = 0; i < 12; i++) this.add(x + (i - 6) * 2, y, (i - 6) * 14, -8, 30, C.mo2); break;
+      case 'dartbreak': this.burst(x, y, 7, 70, [C.bs4, C.bs3, C.fl1], { life: 16, g: 200 }); break;
+      case 'fire': this.burst(x, y, 5, 40, [C.mo3, C.mo2], { life: 22 }); break;
+      case 'bloom': this.burst(x, y - 2, 18, 60, [C.pt2, C.pt3, C.lf4], { life: 50, g: 20 }); break;
+      case 'wilt': this.burst(x, y, 12, 30, [C.pt1, C.pt0, C.wd2], { life: 60, g: 60 }); break;
+      case 'wake': this.burst(x, y, 8, 40, [C.mo3, C.mo4], { life: 30 }); break;
+      case 'die': this.shake = 4; this.dieWhy = a; for (let i = 0; i < 18; i++) this.add(x + (Math.random() - .5) * 6, y + (Math.random() - .5) * 10, (Math.random() - .5) * 70, -20 - Math.random() * 70, 50, [C.sc2, C.fl2, C.ct2, C.bs3][i % 4], { l: LK.g3, own: 99, g: 120 }); for (let i = 0; i < 10; i++) this.add(x, y - 4, (Math.random() - .5) * 16, -10 - Math.random() * 26, 60, C.mo3, { own: 99, l: LK.g1 }); if (a === 'water') for (let i = 0; i < 16; i++) this.add(x + (i - 8), y + 6, (i - 8) * 9, -60 - Math.random() * 70, 40, [C.wt4, C.wt3][i & 1], { g: 300, own: 99, l: LK.g3 }); break;
+      case 'respawn': this.snap = true; break;
+    }
+  }
+  /* advance everything that is only for show */
+  tick(ev) {
+    const s = this.sim, p = s.p, l = s.lan, an = this.anim, c = this.cam; this.time++; this.react(ev);
+    if (this.snap) { this.snap = false; this.follow(1); for (const n of this.scarf) { n.x = n.ox = p.x + 4; n.y = n.oy = p.y + 6; } } else this.follow(0);
+    this.shake *= .86; an.sq *= .8; if (an.st > 0) an.st--; if (this.ringPop > 0) this.ringPop -= .07;
+    for (const k in this.pop) if (this.pop[k] > 0) this.pop[k]--; for (let i = 0; i < 5; i++) if (this.hud[i] > 0) this.hud[i]--;
+    if (p.g && Math.abs(p.vx) > 8) { const a = an.run; an.run += Math.abs(p.vx) * DT * .165; if (Math.floor(a / Math.PI) !== Math.floor(an.run / Math.PI)) { this.step = 1; if (Math.abs(p.vx) > 60) this.add(p.x + 4 - p.face * 3, p.y + 15, -p.vx * .2, -8, 18, C.mo2, { l: LK.g1, own: 8 }); } an.idle = 0; } else { an.idle++; if (p.g) an.run = 0; }
+    /* the hat is on a spring */
+    const want = p.g ? 0 : clamp(-p.vy / 80, -3, 1.2); an.hv += (want - an.hat) * .22; an.hv *= .74; an.hat += an.hv;
+    /* scarf */
+    const hx = p.x + 4 - p.face * 3, hy = p.y + 6.5, wind = s.isLit ? Math.sin(this.time * .06) * .05 : 0; const n0 = this.scarf[0]; n0.x = hx; n0.y = hy;
+    for (let i = 1; i < 8; i++) { const n = this.scarf[i], vx = (n.x - n.ox) * .9, vy = (n.y - n.oy) * .9; n.ox = n.x; n.oy = n.y; n.x += vx - p.face * .10 + wind; n.y += vy + .11 + Math.sin(this.time * .16 - i * .9) * .07 * (1 + Math.abs(p.vx) / 40); }
+    for (let k = 0; k < 3; k++) for (let i = 1; i < 8; i++) { const a = this.scarf[i - 1], b = this.scarf[i], dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1, q = (d - 2.1) / d; b.x -= dx * q; b.y -= dy * q; }
+    const cx = Math.round(c.x), cy = Math.round(c.y), at = (x, y) => { x = (x - cx) | 0; y = (y - cy) | 0; return x >= 0 && y >= 0 && x < W && y < H ? li[y * W + x] : 0; }; this.at = at; const on = v => v >= 4 || this.L.dawn;
+    if (l.r > 40) this.dial += s.flame * DT;
+    /* sparks from the lantern */
+    if (l.open && this.time % 7 === 0) this.add(l.x + 2 + (Math.random() - .5) * 3, l.y, (Math.random() - .5) * 8, -14, 34, s.flame > 0 ? C.fl2 : C.vi1, { own: 6 });
+    if (l.st === 1 || l.st === 3) this.add(l.x + 2, l.y + 3, (Math.random() - .5) * 14, (Math.random() - .5) * 14, 18, s.flame > 0 ? C.fl1 : C.vi1);
+    for (const q of this.parts) { if (q.own > 0) q.own--; const w = q.own > 0 ? 1 : on(at(q.x, q.y)) ? 1 : 0; if (!w) { q.life -= .12; continue; } q.life--; q.vy += q.g * DT; q.vx *= q.dr; q.vy *= q.dr; q.x += q.vx * DT; q.y += q.vy * DT; }
+    this.parts = this.parts.filter(q => q.life > 0);
+    if (!L_dawn(this)) this.ambient(cx, cy, at);
+    for (const d of this.deco) { const v = at(d.x * T + 6, d.y * T - 8); if (on(v)) d.t += v >= 9 ? -DT : DT; }
+    for (const g of this.gears) { const dx = l.x - g.x, dy = l.y - g.y; if (l.r > 10 && Math.hypot(dx, dy) < l.r + g.r * .8) g.t += s.flame * DT * g.d; }
+    for (const e of s.ents) if (e.k === 'water') { const w = this.wcol[e.id] || (this.wcol[e.id] = new Float32Array(e.w).fill(hash(e.id, 1) * 20)); const x0 = Math.max(0, cx - e.x), x1 = Math.min(e.w, cx + W - e.x); for (let x = x0; x < x1; x++) { const v = at(e.x + x, e.y + 1); if (v >= 4) w[x] += v >= 9 ? -DT : DT; } }
+  }
+  /* rain, pollen and dust hang still until light reaches them; walking through them in the dark leaves a path */
+  ambient(cx, cy, at) {
+    const act = this.L.act, a = AMB[act], MW = W + 40, MH = H + 40, p = this.sim.p, l = this.sim.lan, v = this.sim.flame;
+    for (const d of this.amb) {
+      const wx = cx - 20 + (((d.x - cx) % MW) + MW) % MW, wy = cy - 20 + (((d.y - cy) % MH) + MH) % MH; d.wx = wx; d.wy = wy;
+      if (d.off > 0) {                                   // spent drops come back at the top of the light, or somewhere far off in the dark
+        d.off -= l.r > 30 ? 1 : .05;
+        if (d.off <= 0) { if (l.r > 30 && Math.random() < .7) { const th = Math.random() * Math.PI, R = l.r * (.55 + Math.random() * .42); d.x = l.x + Math.cos(th) * R; d.y = l.y - Math.sin(th) * R; } else { d.x = Math.random() * MW; d.y = Math.random() * MH; } }
+        continue;
+      }
+      const q = at(wx, wy);
+      if (q >= 4) {
+        const f = q >= 9 ? -1 : 1; let vx = a.vx, vy = a.vy * (.8 + d.k * .4);
+        if (act > 1) { vx += Math.sin(this.time * .02 + d.k * 40) * 9; vy += Math.cos(this.time * .017 + d.k * 60) * 6; }
+        d.x += vx * f * DT; d.y += vy * f * DT; d.lit = 1;
+        if (this.solid(wx, wy + 2) && act === 1) { if (Math.random() < .5) this.add(wx, wy - 1, (Math.random() - .5) * 40, -26, 9, C.wt3, { g: 200 }); d.off = 1 + Math.random() * 4; }
+      } else {
+        if (d.lit && act === 1 && l.r > 40 && Math.random() < .85) { d.off = 1 + Math.random() * 3; } d.lit = 0;
+        if (wx > p.x - 1 && wx < p.x + 9 && wy > p.y - 6 && wy < p.y + 15 && !p.dead) { d.off = 2 + Math.random() * 6; if (act === 1) for (let i = 0; i < 2; i++) this.add(wx, wy, p.vx * .4 + (Math.random() - .5) * 40, (Math.random() - .7) * 40, 160, C.co1, { own: 7 }); }
+      }
+    }
+  }
+  solid(x, y) { const g = this.L.g; x >>= 3; y >>= 3; return x >= 0 && y >= 0 && x < g.w && y < g.h && g.d[y * g.w + x] === 1; }
+
+  draw(o = {}) {
+    const s = this.sim, p = s.p, l = s.lan, L = this.L, t = this.time, sh = this.shake;
+    const cx = Math.round(this.cam.x + (sh > .3 ? (Math.random() - .5) * sh * 1.6 : 0)), cy = Math.round(this.cam.y + (sh > .3 ? (Math.random() - .5) * sh * 1.6 : 0)); this.cx = cx; this.cy = cy;
+    /* light first */
+    if (L.dawn) li.fill(2); else fillLight(p.x + 4 - cx, p.y + 4 - cy, .62);
+    for (const e of s.ents) if (e.k === 'lamp' && e.on) paintLight(L.g, e.x, e.y - 25, LAMPR, cx, cy, false, Math.sin(t * .13 + e.x) * .12);
+    if (o.door) paintLight(L.g, L.exit[0] * T + 4, L.exit[1] * T - 16, o.door, cx, cy, false, .6);
+    let dp = null; if (l.r > 2) dp = paintLight(L.g, l.x + 2, l.y + 3, l.r, cx, cy, s.flame < 0, Math.sin(t * .31) * .1 + Math.sin(t * .13) * .14);
+    /* sky and town */
+    fb.set(this.sky.sky); if (L.act < 3) { blitWrap(this.sky.far, this.sky.w, this.sky.h, Math.round(cx * .10) + 60, Math.round(cy * .06)); blitWrap(this.sky.mid, this.sky.w, this.sky.h, Math.round(cx * .24), Math.round(cy * .14)); }
+    blitBuf(this.bw, this.w, this.h, cx, cy);
+    for (const g of this.gears) gear(Math.round(g.x - cx), Math.round(g.y - cy), Math.round(g.r), Math.round(g.r * .55), g.t * 14 / g.r, [C.bc0, C.bc1, C.bc2, C.bc3, C.bc4]);
+    for (const d of this.deco) this.drawDeco(d, cx, cy);
+    this.drawBack(s, cx, cy);
+    blitBuf(this.fg, this.w, this.h, cx, cy);
+    for (const e of s.ents) this.drawEnt(e, cx, cy);
+    if (p.dead) this.drawSnuffed(cx, cy); else this.drawHero(cx, cy, o);
+    this.drawLantern(cx, cy);
+    for (const e of s.ents) if (e.k === 'water') this.drawWater(e, cx, cy);
+    for (const e of s.ents) if (e.k === 'shade') this.drawShade(e, cx, cy);
+    /* weather */
+    if (!L.dawn) for (const d of this.amb) { if (d.off > 0 || d.wx === undefined) continue; const x = (d.wx - cx) | 0, y = (d.wy - cy) | 0; if (x < 0 || y < 1 || x >= W || y >= H - 1) continue; const i = y * W + x, lit = li[i] >= 4;
+      if (this.solid(d.wx, d.wy)) continue;
+      if (L.act === 1) { if (lit) { px(x, y, C.fl0); px(x, y - 1, C.wt4); px(x + 1, y - 2, C.wt4); px(x + 1, y - 3, C.wt3); px(x + 1, y - 4, C.wt3); } else { px(x, y, C.co1); px(x, y - 1, d.k > .5 ? C.co2 : C.co1); if (d.k > .8) px(x, y - 2, C.co2); } }
+      else if (L.act === 2) { if (d.k > .8) { px(x, y, C.pt2); px(x + 1, y, C.pt3); px(x, y + 1, C.pt1); } else px(x, y, lit ? C.lf4 : C.co2); }
+      else if (d.k > .75) { px(x, y, lit ? C.bs4 : C.co1); } else px(x, y, lit ? C.bs3 : C.co2); }
+    for (const q of this.parts) { const x = q.x - cx, y = q.y - cy, k = q.life / q.max; if (k < .25 && ((x + y) & 1)) continue; q.l ? pxl(x, y, q.c, q.l) : px(x, y, q.c); if (q.big || (k > .75 && q.max > 34)) q.l ? pxl(x + 1, y, q.c, q.l) : px(x + 1, y, q.c); }
+    if (dp && l.r > 20) this.drawDial(dp, cx, cy);
+    if (l.aim > 3) this.drawAim(cx, cy);
+    if (!o.quiet) for (const g of L.signs) this.drawSign(g, cx, cy);
+  }
+
+  /* the rim of the light is a clock face: sixty ticks that turn while time runs */
+  drawDial(dp, cx, cy) {
+    const l = this.sim.lan, v = this.sim.flame < 0, x0 = l.x + 2 - cx, y0 = l.y + 3 - cy, R = l.r, pop = Math.max(0, this.ringPop || 0) * 5;
+    for (let k = 0; k < 60; k++) {
+      const a = k / 60 * TAU + this.dial * .21, i = Math.floor((((a % TAU) + TAU) % TAU) / TAU * NRAY) % NRAY; if (dp[i] < R - 1) continue;
+      const big = k % 5 === 0, q = k % 15 === 0, n = q ? 5 : big ? 3 : 1, c = v ? (big ? C.vi1 : C.vi2) : (big ? C.fl1 : C.fl2);
+      for (let j = 0; j < n; j++) px(x0 + Math.cos(a) * (R - j + pop), y0 + Math.sin(a) * (R - j + pop), j === 0 || !big ? c : v ? C.vi2 : C.fl2);
+    }
+  }
+  drawAim(cx, cy) {
+    const s = this.sim, l = s.lan, [vx, vy0] = s.throwV(l.dir || 0); let x = l.x, y = s.p.y + 3, vy = vy0; const b = { x, y, w: 4, h: 6 };
+    for (let i = 0; i < 80; i++) { vy += 480 * DT; x += vx * DT; y += vy * DT; if (s.tileHit(Math.round(x), Math.round(y), 4, 6)) { for (let k = -2; k <= 2; k++) { px(x + 2 - cx + k, y + 3 - cy, C.fl1); px(x + 2 - cx, y + 3 - cy + k, C.fl1); } break; } if ((i + (this.time >> 1)) % 6 < 2) { px(x + 2 - cx, y + 3 - cy, s.flame > 0 ? C.fl1 : C.vi1); px(x + 3 - cx, y + 3 - cy, s.flame > 0 ? C.fl2 : C.vi2); } }
+  }
+
+  drawHero(cx, cy, o = {}) {
+    const s = this.sim, p = s.p, l = s.lan, an = this.anim, f = p.face < 0 ? 1 : 0, lv = l.open && l.st === 0 ? (s.flame > 0 ? LK.g4 : LK.v4) : LK.g3;
+    const X = Math.round(p.x) + 4 - cx, F = p.y + 15 - cy, run = p.g && Math.abs(p.vx) > 8, air = !p.g; const bl = (sp, x, y) => blit(sp, f ? X - x - sp.w : X + x, y, f, lv);
+    const sq = Math.round(an.sq * .42), breathe = !run && !air && (an.idle % 90) > 50 ? 1 : 0; let bob = run ? (Math.abs(Math.sin(an.run)) > .55 ? 1 : 0) : 0;
+    const lean = run ? 1 : 0;
+    /* scarf tail, behind everything */
+    const sc = this.scarf; for (let i = 7; i >= 1; i--) { const a = sc[i - 1], b = sc[i]; const n = 3; for (let k = 0; k <= n; k++) { const x = Math.round(lerp(a.x, b.x, k / n)) - cx, y = Math.round(lerp(a.y, b.y, k / n)) - cy; pxl(x, y - 1, C.sc3, lv); pxl(x, y, i > 5 ? C.sc1 : C.sc2, lv); pxl(x, y + 1, i > 6 ? C.sc0 : C.sc1, lv); } }
+    /* legs */
+    let a1, a2, u1, u2; if (run) { a1 = Math.sin(an.run) * 3.4; a2 = -a1; u1 = Math.max(0, Math.cos(an.run)) * 3; u2 = Math.max(0, -Math.cos(an.run)) * 3; } else if (air) { const up = p.vy < 0; a1 = up ? 2 : 1; a2 = up ? -3 : -2; u1 = up ? 3 : 1; u2 = up ? 0 : 2; } else { a1 = 1; a2 = -2; u1 = u2 = 0; }
+    const by = F - 9 - bob + sq - 0 + (air && p.vy < 0 ? -1 : 0);
+    bl(u2 > 1.5 ? S.bootUp : S.boot, -3 + Math.round(a2), F - 3 - Math.round(u2)); 
+    for (let k = 0; k < 2; k++) for (const [a, u] of [[a2, u2], [a1, u1]]) { const lx = Math.round(-1 + a * .5) + (a === a1 ? 1 : 0); pxl(f ? X - lx - 1 : X + lx, F - 4 - k - Math.round(u * .6), C.ct0, lv); pxl(f ? X - lx - 2 : X + lx + 1, F - 4 - k - Math.round(u * .6), C.ct0, lv); }
+    bl(u1 > 1.5 ? S.bootUp : S.boot, -2 + Math.round(a1), F - 3 - Math.round(u1));
+    bl(air && p.vy > 20 ? S.coatFlare : S.coat, -5, by + (breathe ? 0 : 0));
+    const hy = by - 5 + breathe + Math.max(0, sq >> 1); const face = o.oh ? S.headOh : (this.time % 210 > 203 || (an.idle > 60 && this.time % 210 > 198 && this.time % 210 < 201)) ? S.headBlink : (air && p.vy < -60) || (an.idle > 300 && an.idle % 500 < 160) || o.up ? S.headUp : air && p.vy > 190 ? S.headOh : S.head;
+    bl(face, -5 + lean, hy); bl(S.scarf, -5 + (lean ? 0 : 0), by - 1 + Math.max(0, sq >> 1));
+    const hat = air && p.vy > 60 ? S.hat : run && (an.run % (Math.PI * 2)) > Math.PI ? S.hatBent : S.hat;
+    bl(hat, -6 + lean - (air && Math.abs(p.vx) > 40 ? 1 : 0), hy - 10 - Math.round(clamp(-an.hat, -1, 4)));
+    /* arm */
+    const hold = l.st === 0, sx = X + (f ? -1 : 1), sy = by + 2; let hx, hy2;
+    if (hold && !l.aim) { hx = l.x + 2 - cx; hy2 = l.y - 3 - cy + bob * -1; } else if (l.aim) { hx = X - p.face * 5; hy2 = sy - 4; } else if (l.st === 3) { hx = X + clamp((l.x - p.x) * .2, -6, 6); hy2 = sy + clamp((l.y - p.y) * .2, -6, 2); } else { hx = X + (f ? -3 : 3); hy2 = sy + 3; }
+    const n = 6; for (let k = 0; k <= n; k++) { const x = Math.round(lerp(sx, hx, k / n)), y = Math.round(lerp(sy, hy2, k / n)); pxl(x, y, k > n - 2 ? C.sk2 : C.ct2, lv); pxl(x, y + 1, k > n - 2 ? C.sk1 : C.ct0, lv); }
+  }
+  /* his hat is a candle snuffer; when the light goes out, it does its job */
+  drawSnuffed(cx, cy) {
+    const p = this.sim.p, k = p.dead, X = Math.round(p.x) + 4 - cx, top = p.y - 6 - cy, u = clamp(k / 13, 0, 1), y = Math.round(top + u * u * 11 - Math.sin(clamp((k - 13) / 7, 0, 1) * Math.PI) * 2);
+    if (k < 11) { const sp = S.headOh; blit(sp, X - 5, p.y + 1 - cy + (k >> 2), p.face < 0 ? 1 : 0, LK.g2); } blit(S.hat, X - 6, y, p.face < 0 ? 1 : 0, k < 16 ? LK.g3 : LK.g2);
+    if (k === 14) for (let i = 0; i < 6; i++) this.add(p.x + 4, p.y + 12, (i - 2.5) * 16, -6, 26, C.mo2, { own: 60, l: LK.g1 }); if (k > 16 && k % 4 === 0) this.add(p.x + 4 + Math.sin(k) * 1.5, p.y + 3, 2, -22, 40, C.mo3, { own: 60, l: LK.g1 });
+  }
+  drawLantern(cx, cy) {
+    const s = this.sim, l = s.lan, p = s.p, v = s.flame < 0; if (p.dead) return;
+    if (!View.vmap) { View.vmap = {}; for (let i = 0; i < 4; i++) View.vmap[C['fl' + i]] = C['vi' + i]; }
+    let x = l.x + 2 - 3, y = l.y + 3 - 5; if (l.st === 0 && l.aim) { x = p.x + 4 - p.face * 5 - 3; y = p.y - 1; } else if (l.st === 0) x += Math.round(clamp(-p.vx / 84 * 1.2 + Math.sin(this.time * .12) * .6 * (Math.abs(p.vx) > 10 ? 1 : 0), -1, 1));
+    const lv = l.open ? (v ? 12 : 7) : LK.g3; blit(l.open ? S.lanOpen : S.lanShut, x - cx, y - cy, 0, lv, v ? View.vmap : null);
+    if (l.open) { const f = Math.sin(this.time * .4) > .2; pxl(x + 3 - cx, y + 4 - cy, f ? C[v ? 'vi0' : 'fl0'] : C[v ? 'vi1' : 'fl1'], lv); }
+    else if (l.st && (this.time % 50) < 4) { pxl(x + 3 - cx, y - 2 - cy, C[v ? 'vi1' : 'fl1'], lv); pxl(x + 2 - cx, y - 1 - cy, C[v ? 'vi1' : 'fl1'], lv); }
+  }
+
+  /* machinery that sits behind the walls: rails, rods, wheels, chains, gates */
+  drawBack(s, cx, cy) {
+    const wheels = {};
+    for (const e of s.ents) {
+      if (e.k === 'lift') {
+        const mx = e.w / 2;
+        if (e.path === 'line') {
+          const x0 = e.ax + mx - cx, y0 = e.ay + 4 - cy, x1 = e.bx + mx - cx, y1 = e.by + 4 - cy, L = Math.hypot(x1 - x0, y1 - y0), ux = (x1 - x0) / L, uy = (y1 - y0) / L;
+          for (let i = -4; i <= L + 4; i++) { const x = Math.round(x0 + ux * i), y = Math.round(y0 + uy * i); for (const k of [-2, 2]) { px(x - uy * k, y + ux * k, k < 0 ? C.ir3 : C.ir1); } if (i % 7 === 0) for (let k = -3; k <= 3; k++) px(x - uy * k, y + ux * k, C.ir2); }
+          for (const [X, Y] of [[x0, y0], [x1, y1]]) { disc(Math.round(X), Math.round(Y), 4, C.ink0); disc(Math.round(X), Math.round(Y), 3, C.ir2); px(X, Y, C.bs4); }
+        } else if (e.path === 'arc') {
+          const X0 = e.ax - cx, Y0 = e.ay - cy, X1 = e.x + mx - cx, Y1 = e.y + 2 - cy; for (let k = -1; k <= 1; k++) line(X0 + k, Y0, X1 + k, Y1, k < 0 ? C.bs3 : k ? C.bs1 : C.bs2); line(X0 - 2, Y0, X1 - 2, Y1, C.ink0); line(X0 + 2, Y0, X1 + 2, Y1, C.ink0);
+          gear(Math.round(X0), Math.round(Y0), 11, 9, e.t * .8, ramp('bs')); disc(Math.round(X1), Math.round(Y1 + 9), 9, C.ink0); disc(Math.round(X1), Math.round(Y1 + 9), 8, C.bs2); disc(Math.round(X1 - 1), Math.round(Y1 + 8), 6, C.bs3); disc(Math.round(X1 - 2), Math.round(Y1 + 7), 3, C.bs4);
+        } else if (!wheels[e.wheel]) {
+          wheels[e.wheel] = 1; const X = Math.round(e.ax - cx), Y = Math.round(e.ay + 3 - cy), R = e.L, a0 = TAU * (e.t / e.T * (e.dir || 1) + e.ph); if (X < -R - 9 || X > W + R + 9 || Y < -R - 9 || Y > H + R + 9) continue;
+          for (let a = 0; a < 720; a++) { const c = Math.cos(a / 720 * TAU), n = Math.sin(a / 720 * TAU); for (let k = 0; k < 5; k++) px(X + c * (R - k), Y + n * (R - k), [C.ink0, C.bs3, C.bs2, C.bs1, C.ink0][k]); }
+          for (let i = 0; i < 12; i++) { const a = a0 + i / 12 * TAU; for (let r = 9; r < R - 4; r++) { px(X + Math.cos(a) * r, Y + Math.sin(a) * r, i % 3 ? C.bs1 : C.bs3); if (i % 3 === 0) px(X + Math.cos(a) * r + 1, Y + Math.sin(a) * r, C.ink0); } } gear(X, Y, 10, 8, a0, ramp('bs'));
+        }
+      } else if (e.k === 'gate') {
+        const x = e.x - cx, y = e.y - cy, gx = e.gx - cx, gy = e.gy - cy;
+        const up = Math.min(gy, y) - 0; for (let X = Math.min(gx, x + 4); X <= Math.max(gx, x + 4); X++) px(X, up - 10, (X + cx) % 4 < 2 ? C.ir3 : C.ir1); for (let Y = up - 10; Y < gy; Y++) px(gx, Y, (Y + cy) % 4 < 2 ? C.ir3 : C.ir1); for (let Y = up - 10; Y < y; Y++) px(x + 4, Y, (Y + cy) % 4 < 2 ? C.ir3 : C.ir1);
+        const top = y - Math.round(e.H - e.h) - 6; for (let Y = Math.max(0, top); Y < y + e.h; Y++) for (let i = 0; i < 8; i++) { const r = (Y - y - e.h + 900) % 9; const c = i === 0 || i === 7 ? (r < 2 ? C.ir1 : C.ink0) : i === 1 || i === 4 ? C.ir4 : i === 2 || i === 5 ? C.ir2 : r < 2 ? C.ir3 : 0; if (c && x + i >= 0 && x + i < W && Y < H) fb[Y * W + x + i] = c; }
+        if (e.h > 3) for (const i of [1, 4]) { px(x + i, y + e.h, C.ir4); px(x + i, y + e.h + 1, C.ir3); }
+      } else if (e.k === 'rock') {
+        const x = e.x - cx, y0 = e.y0 - cy, y1 = e.yf + 16 - cy;
+        for (let Y = Math.max(0, y0 - 6); Y < Math.min(H, y1); Y++) if ((Y + cy) % 5 < 2) { px(x + 1, Y, C.ir1); px(x + 14, Y, C.ir1); }
+        if (e.once) { for (let Y = Math.max(0, y0 - 14); Y < e.y - cy; Y++) { const q = (Y + cy) % 5; px(x + 7, Y, q < 3 ? C.ir4 : C.ir2); px(x + 8, Y, q < 3 ? C.ir2 : C.ir4); } }
+        gear(x + 8, y0 - 10, 7, 8, e.t * 2.2, ramp('bs')); rect(x - 2, y0 - 5, 20, 4, C.ink0); rect(x - 1, y0 - 4, 18, 2, C.ir3); px(x - 1, y0 - 4, C.ir4);
+        const held = e.t < ROCKW && !e.once ? 0 : 3; for (const k of [0, 1]) { const X = k ? x + 16 + held - 1 : x - 1 - held; for (let j = 0; j < 7; j++) px(X, y0 - 2 + j, j < 5 ? C.bs3 : C.bs1); px(k ? X - 1 : X + 1, y0 + 4, C.bs3); }
+      } else if (e.k === 'plant') this.drawPlant(e, cx, cy);
+    }
+  }
+  drawPlant(e, cx, cy) {
+    const x = e.x + 12 - cx, y0 = e.y0 - cy, h = plantH(e), end = e.T + e.hold, dy = clamp((e.t - end) / .7, 0, 1), sway = Math.sin(e.t * 2.2) * 1.4, top = y0 - Math.round(h * (1 - dy * .45));
+    if (x < -20 || x > W + 20) return;
+    const brown = e.t > end - .9 && (e.t * 14 | 0) % 2, st = dy > 0 || brown ? [C.wd1, C.wd2, C.wd3] : [C.lf1, C.lf2, C.lf3];
+    for (let y = top; y < y0; y++) { const k = (y0 - y) / Math.max(1, h), X = x + Math.round(Math.sin(k * 5 + .4) * 3 * k * (1 - k) * 2.4 + sway * k * (1 - k) * 2 + dy * k * 6); px(X - 2, y, C.ink0); px(X - 1, y, st[2]); px(X, y, st[1]); px(X + 1, y, st[0]); px(X + 2, y, C.ink0); }
+    const n = Math.floor(h / 13); for (let i = 1; i <= n; i++) { const y = y0 - i * 13 + 5, sd = i & 1 ? 1 : -1, k = clamp((h - i * 13) / 18, .25, 1), len = Math.round(9 * k); if (y < top + 3) continue; for (let j = 0; j < len; j++) { const Y = y - Math.round(Math.sin(j / len * 2.4) * 4) + Math.round(dy * j * .7), t = Math.round(Math.sin((j + 1) / (len + 1) * Math.PI) * 2); for (let q = -t; q <= t; q++) px(x + sd * (j + 2), Y + q, q === t ? C.ink0 : q === 0 ? st[1] : st[2]); } }
+    blit(S.pot, x - 6, y0 - 7);
+    const Y = e.y - cy + Math.round(dy * h * .45), droop = Math.round(dy * 4); if (h < 1) { px(x - 1, Y - 9, C.lf3); px(x, Y - 10, C.lf4); px(x + 1, Y - 9, C.lf2); px(x, Y - 9, C.lf3); px(x, Y - 8, C.lf2); return; }
+    /* the leaf pad you stand on */
+    for (let i = -13; i <= 12; i++) { const d = Math.abs(i + .5) / 13, yy = Y + (d > .8 ? 1 : 0) + Math.round(droop * d * d * 2), th = Math.round(4 * (1 - d * d)); px(x + i, yy - (d > .8 ? 1 : 0) - 0, d > .93 ? C.ink0 : st[2]); for (let j = 1; j <= th; j++) px(x + i, yy + j, j === th ? C.ink0 : i % 5 === 0 ? st[2] : j === 1 ? st[1] : st[0]); px(x + i, yy + th + 1, C.ink0); }
+    /* bud, then a flower with twelve petals */
+    const bl = clamp((e.t - e.T + .35) / .45, 0, 1) * (1 - dy), cyy = Y - 3;
+    if (bl < .15) { for (let j = 0; j < 7; j++) for (let i = -2; i <= 2; i++) if (Math.abs(i) <= (j < 2 ? j : j > 5 ? 1 : 2)) px(x + i, Y - 7 + j, dy > 0 ? C.wd2 : Math.abs(i) === 2 ? C.lf1 : j < 3 ? (i < 0 ? C.pt3 : C.pt2) : C.lf3); }
+    else for (let pass = 0; pass < 2; pass++) for (let i = 0; i < 12; i++) { const a = i / 12 * TAU + e.t * .15, r = (6.5 + pass * -2.4) * bl; for (let k = 0; k < r; k += .7) { const X = x + Math.cos(a) * k * 1.35, YY = cyy - 2 + Math.sin(a) * k * .78; px(X, YY, pass ? C.pt3 : k > r - 1.5 ? C.pt1 : C.pt2); } if (pass && i < 6) px(x + Math.cos(a) * 1.4, cyy - 2 + Math.sin(a), C.bs4); }
+  }
+  plate(x, y, w, lit) {
+    for (let i = 0; i < w; i++) { const e = i < 3 || i > w - 4; px(x + i, y, e ? C.bs4 : i % 6 === 5 ? C.wd2 : C.wd4); px(x + i, y + 1, e ? C.bs3 : i % 6 === 5 ? C.wd1 : C.wd3); px(x + i, y + 2, e ? C.bs2 : C.wd2); px(x + i, y + 3, C.bs2); px(x + i, y + 4, i % 4 === 1 ? C.bs3 : C.bs1); px(x + i, y + 5, C.ink0); }
+    for (let j = 0; j < 5; j++) { px(x - 1, y + j, C.ink0); px(x + w, y + j, C.ink0); }
+    const m = x + (w >> 1); disc(m, y + 4, 3, C.ink0); disc(m, y + 4, 2, C.bs1); this.pip(m, y + 4, lit);
+  }
+  /* every machine carries one pip: amber when its time runs, violet when it runs back, dark when stopped */
+  pip(x, y, lit) { const c = lit > 0 ? C.fl1 : lit < 0 ? C.vi1 : C.co3; px(x, y, lit > 0 ? C.fl0 : lit < 0 ? C.vi0 : C.co2); px(x - 1, y, c); px(x + 1, y, c); px(x, y - 1, c); px(x, y + 1, c); }
+
+  drawEnt(e, cx, cy) {
+    const x = Math.round(e.x) - cx, y = Math.round(e.y) - cy, t = this.time;
+    if (x < -70 || x > W + 60) return;
+    switch (e.k) {
+      case 'lift': this.plate(x, y, e.w, e.lit); break;
+      case 'rot': {
+        const u = Math.max(0, e.t - ROTLIFE), dead = e.t >= ROTEND, sk = e.t > .02 && e.t < ROTLIFE ? Math.round(Math.sin(t * 1.7 + e.x) * (e.t / ROTLIFE) * 1.3) * (e.lit ? 1 : 1) : 0, h0 = hash(e.x, e.y);
+        if (dead) { if (this.L.violet) for (let i = 0; i < 8; i++) { if ((i + (t >> 3)) % 4 < 2) { px(x + i, y, C.co3); } if (i % 4 === 0) px(x + i, y + 4, C.co3); } break; }
+        const Y = y + Math.round(u * u * 330), til = u * (h0 > .5 ? 14 : -14); for (let i = 0; i < 8; i++) { const yy = Y + (sk & (i & 1 ? 1 : -1)) + Math.round(til * (i - 3.5) / 7 * 1.2), g = Math.floor(h0 * 7); const edge = i === 0 || i === 7; px(x + i, yy, edge ? C.ink0 : i === g ? C.wd2 : C.wd4); px(x + i, yy + 1, edge ? C.ink0 : i === (g + 3) % 7 ? C.wd1 : C.wd3); px(x + i, yy + 2, edge ? C.ink0 : C.wd2); px(x + i, yy + 3, edge ? C.ink0 : i === g ? C.ink0 : C.wd1); px(x + i, yy + 4, C.ink0); }
+        if (e.t > .1 && !u) { px(x + 3, y + 1, C.ink0); px(x + 4, y + 2, C.ink0); if (e.t > .28) { px(x + 2, y, C.ink0); px(x + 5, y + 3, C.ink0); px(x + 4, y + 1, C.ink0); } }
+        if (!u) for (const i of [1, 6]) { px(x + i, y - 1, C.mo3); px(x + i, y + 4, C.mo1); } break;
+      }
+      case 'rock': {
+        if (!e.gone) { blit(S.rock, x, y); this.pip(x + 8, y + 13, e.lit); if (e.lit > 0 && e.t > ROCKW + .15 && e.t < e.th) for (const i of [2, 7, 13]) for (let j = 1; j < 9; j += 2) px(x + i, y - j - (t % 2), C.ir3); }
+        else { const u = e.t - e.th; for (let i = 0; i < 12; i++) { const a = (hash(i, 1, 5) - .5) * 90, b = -40 - hash(i, 2, 5) * 80, X = x + 8 + a * u, Y = Math.min(e.yf + 14 - cy, e.yf + 8 - cy + b * u + 200 * u * u), k = u > .3 && hash(i, 3) < u ? 0 : 2; for (let j = 0; j < k; j++) for (let q = 0; q < k; q++) px(X + j, Y + q, [C.ir4, C.ir2, C.bs3, C.ir1][(i + j + q) & 3]); } } break;
+      }
+      case 'turret': { const f = e.dir < 0 ? 1 : 0; blit(S.turret, x - 2, y - 3, f); const k = Math.floor(clamp(e.t / e.P, 0, 1) * 4); for (let i = 0; i < 3; i++) px(x - 2 + (f ? 9 - i * 2 : 2 + i * 2), y + 7, i < k ? (e.lit < 0 ? C.vi1 : C.fl1) : C.co3); if (e.lit > 0 && e.P - e.t < .22) { const X = x + 4 + e.dir * 7; disc(X, y + 4, 2, C.fl1); } break; }
+      case 'dart': blit(S.dart, x - 1, y - 3, e.dir < 0 ? 1 : 0); this.pip(e.dir > 0 ? x + 12 : x + 9, y, e.lit); if (e.lit) for (let i = 0; i < 12; i += 2) px(x + (e.dir * e.lit > 0 ? -2 - i : 21 + i), y + (i % 4 ? 0 : 1), e.lit > 0 ? C.bs3 : C.vi2); break;
+      case 'moth': {
+        const fr = e.lit ? ((Math.floor(e.t * 11) % 4) + 4) % 4 : 0, sp = [S.moth0, S.moth1, S.moth2, S.moth1][fr], X = x + 11 - 14, Y = y - 1; blit(sp, X, Y); for (const q of [-1, 1]) for (let i = 0; i < 4; i++) px(x + 10.5 + q * (1.5 + i * .9), Y - i * .8, i === 3 ? C.mo4 : C.mo1);
+        const l = this.sim.lan; if (e.lit) { px(x + 9, y + 3, C.ey0); px(x + 12, y + 3, C.ey0); px(x + 9, y + 2, C.ey1); px(x + 12, y + 2, C.ey1); if (t % 5 === 0) this.add(e.x + 4 + Math.random() * 14, e.y + 8, 0, 14, 40, C.mo3, { own: 2 }); } else { px(x + 9, y + 3, C.ink0); px(x + 12, y + 3, C.ink0); } break;
+      }
+      case 'gate': gear(Math.round(e.gx - cx), Math.round(e.gy - cy), 9, 8, e.t * 2.6, ramp('bs')); this.pip(Math.round(e.gx - cx), Math.round(e.gy - cy), e.lit); break;
+      case 'lamp': { const Y = e.y - cy, X = x - 5; for (let j = 18; j > 4; j--) { px(x - 1, Y - j, C.ink0); px(x, Y - j, C.bs2); px(x + 1, Y - j, C.ink0); } blit(S.lampBase, X, Y - 5); blit(e.on ? S.lampLit : S.lampTop, X, Y - 33); if (e.on) { const f = Math.sin(t * .33 + e.x) > 0; px(x, Y - 27 + (f ? 0 : 1), C.fl0); px(x - 1, Y - 26, C.fl0); if (t % 26 === 0) this.add(e.x, e.y - 34, (Math.random() - .5) * 5, -9, 60, C.fl2); } break; }
+      case 'min': if (!(this.sim.got & (1 << e.n))) this.drawMinute(x, y, e); else if (this.pop[e.n] > 0) { const k = 1 - this.pop[e.n] / 26; for (let i = 0; i < 12; i++) { const a = i / 12 * TAU; for (let j = 0; j < 3; j++) px(x + Math.cos(a) * (6 + k * 20 - j), y + Math.sin(a) * (6 + k * 20 - j), j ? C.fl2 : C.fl0); } } break;
+      case 'exit': this.drawExit(x, e.y - cy); break;
+    }
+  }
+  drawMinute(x, y, e) {
+    const t = this.time, b = Math.round(Math.sin(t * .05 + e.n * 2) * 1.4); y += b; glow(x, y, 15, 1.1);
+    for (let j = -4; j <= 4; j++) for (let i = -4; i <= 4; i++) { const d = Math.hypot(i, j); if (d < 4.4) px(x + i, y + j, d > 3.4 ? C.fl2 : d > 2.5 ? C.fl1 : C.ui4); }
+    const a = t * .07 + e.n; for (let k = 0; k < 3; k++) px(x + Math.cos(a) * k + .5, y + Math.sin(a) * k + .5, C.fl0); px(x, y - 5, C.fl1); px(x - 1, y - 6, C.fl2); px(x + 1, y - 6, C.fl2); px(x, y - 7, C.fl2);
+    if ((t + e.n * 17) % 60 < 8) { const q = [[-6, -4], [6, 2], [5, -5]][(t / 60 | 0) % 3]; px(x + q[0], y + q[1], C.fl0); px(x + q[0] + 1, y + q[1], C.fl1); px(x + q[0] - 1, y + q[1], C.fl1); px(x + q[0], y + q[1] - 1, C.fl1); px(x + q[0], y + q[1] + 1, C.fl1); }
+  }
+  /* the way out is a grandfather clock with a door in it, stopped at this hour */
+  drawExit(x, y) {
+    const p = this.sim.p, open = p.won ? clamp(p.won / 22, 0, 1) : 0, near = Math.hypot(p.x + 4 - this.L.exit[0] * T, p.y + 15 - this.L.exit[1] * T) < 60, wd = ramp('wd'), bs = ramp('bs');
+    const box = (a, b, w, h, c) => rect(x + a, y + b, w, h, c); glow(x, y - 18, 30, near ? 1.2 : .7);
+    box(-14, -5, 28, 5, C.ink0); box(-13, -4, 26, 3, wd[2]); box(-13, -4, 26, 1, wd[4]); box(-11, -33, 22, 28, C.ink0); box(-10, -32, 20, 27, wd[1]); box(-10, -32, 2, 27, wd[3]); box(8, -32, 2, 27, wd[2]);
+    box(-7, -30, 14, 25, C.ink0); if (open) { box(-6, -29, 12, 24, C.fl1); box(-4, -28, 8, 23, C.fl0); } else { for (let j = 0; j < 24; j++) for (let i = 0; i < 12; i++) px(x - 6 + i, y - 29 + j, near && (i === 0 || i === 11) ? C.fl2 : (i === 5 || i === 6) && j > 1 && j < 21 ? wd[1] : (i % 6 === 1 || j % 11 === 1) ? wd[3] : wd[2]); px(x + 3, y - 17, bs[4]); px(x + 3, y - 16, bs[2]); }
+    if (open < 1 && open > 0) box(-6, -29, Math.round(12 * (1 - open)), 24, wd[2]);
+    for (let j = -11; j <= 11; j++) for (let i = -13; i <= 13; i++) { const d = Math.hypot(i, j); if (d < 11.6) px(x + i, y - 41 + j, d > 10.6 ? C.ink0 : d > 8.6 ? bs[i + j < -4 ? 4 : i + j < 5 ? 3 : 2] : d > 7.8 ? C.ink0 : C.moon0); }
+    box(-9, -55, 18, 4, C.ink0); box(-8, -54, 16, 2, wd[3]); for (let k = 0; k < 5; k++) box(-5 + k, -56 - k, 10 - k * 2, 1, k ? wd[4 - (k & 1)] : C.ink0);
+    for (let i = 0; i < 12; i++) { const a = i / 12 * TAU; px(x + Math.round(Math.cos(a) * 6.4), y - 41 + Math.round(Math.sin(a) * 6.4), C.ink1); }
+    const hr = this.L.n - 1 + (open ? open : 0), a1 = hr / 12 * TAU - Math.PI / 2, a2 = (open ? open * TAU : -.0) - Math.PI / 2; for (let k = 0; k < 4; k++) px(x + Math.cos(a1) * k + .5, y - 41 + Math.sin(a1) * k + .5, C.ink0); for (let k = 0; k < 6; k++) px(x + Math.cos(a2) * k + .5, y - 41 + Math.sin(a2) * k + .5, C.sc1); px(x, y - 41, C.ink0);
+  }
+  /* people see the dark as empty; these see it as open */
+  drawShade(e, cx, cy) {
+    const x = Math.round(e.x) + 5 - cx, y = Math.round(e.y) + 7 - cy, p = this.sim.p, t = this.time; if (x < -30 || x > W + 30 || y < -30 || y > H + 30) return;
+    const lit = e.lit, aw = e.wake, k = lit ? .55 : 1;
+    for (let j = -11; j < 14; j++) { const f = (j + 11) / 25, ph = aw && !lit ? t * .13 : e.t * 3, w = (f < .3 ? 3.5 + f * 9 : 6.4 - (f - .3) * 3.5) * k, off = Math.sin(j * .5 + ph) * (f * 2.6), rag = j > 6 ? hash(Math.round(x + j), j, (t >> 3) & 3) * 4 : 0; for (let i = -9; i <= 9; i++) { const d = Math.abs(i - off); if (d > w - rag) continue; if (lit && ((x + i + y + j) & 1)) continue; px(x + i, y + j, d > w - rag - 1.2 ? C.sh2 : f < .2 ? C.sh1 : C.sh0); } }
+    if (aw && !lit) for (const sd of [-1, 1]) { const a = Math.atan2(p.y + 6 - e.y - 7, p.x - e.x); for (let q = 0; q < 9; q++) px(x + sd * 4 + Math.cos(a) * q, y - 1 + Math.sin(a) * q + Math.sin(t * .2 + q + sd) * 1, q > 7 ? C.sh2 : C.sh1); }
+    const ex = p.x > e.x ? 1 : -1; if (lit || !aw) { rect(x - 3 + ex, y - 6, 2, 1, C.moon3); rect(x + 1 + ex, y - 6, 2, 1, C.moon3); } else { const bl = (t + (e.id * 37)) % 170 < 5; for (const q of [-3, 1]) { rect(x + q + ex, y - (bl ? 6 : 7), 2, bl ? 1 : 3, C.moon0); if (!bl) px(x + q + ex + (ex > 0 ? 1 : 0), y - 6, C.ink0); } }
+  }
+  drawWater(e, cx, cy) {
+    const w = this.wcol[e.id]; if (!w) return; const x0 = Math.max(0, cx - e.x), x1 = Math.min(e.w, cx + W - e.x);
+    for (let i = x0; i < x1; i++) {
+      const X = e.x + i - cx, wx = e.x + i, q = w[i], amp = li[clamp(e.y - cy + 2, 0, H - 1) * W + X] >= 4 ? 1.6 : 1.1, sf = e.y - cy + Math.round(Math.sin(wx * .19 + q * 3.1) * amp * .6 + Math.sin(wx * .07 - q * 1.9) * amp * .6), bot = Math.min(H, e.y + e.h - cy);
+      for (let y = Math.max(0, sf); y < bot; y++) {
+        const k = y - sf, i2 = y * W + X; let c;
+        if (k === 0) c = C.wt4; else if (k === 1) c = Math.sin(wx * .33 + q * 4) > .1 ? C.wt4 : C.wt3; else {
+          const m = sf - k + Math.round(Math.sin(y * .9 + q * 2.4) * 1), xr = X + Math.round(Math.sin(y * .7 + q * 3) * (k > 8 ? 2 : 1)), rf = m > 0 && xr >= 0 && xr < W ? fb[m * W + xr] : 0;
+          if (k < 40 && (y & 1) && rf && dith(X, y) > k / 46) c = rf; else { const v = 2.4 - k / 13 + (dith(X, y) - .5) + (Math.sin(wx * .21 + y * .5 + q * 2) > .93 ? 1 : 0); c = C['wt' + clamp(v | 0, 0, 2)]; }
+        }
+        fb[i2] = c;
+      }
+    }
+  }
+  drawDeco(d, cx, cy) {
+    const x = Math.round(d.x * T - cx), y = Math.round(d.y * T - cy), t = d.t; if (x < -90 || x > W + 90) return; const f = n => Math.floor(((t * n) % 1 + 1) % 1 * 100) / 100;
+    switch (d.k) {
+      case 'cat': { const u = ((t * .5) % 2 + 2) % 2, b = u > 1, k = clamp((u % 1) * 1.6, 0, 1), X = x + (b ? 1 - k : k) * 46; if (k > 0 && k < 1) blit(S.cat1, X, y - 9 - Math.sin(k * Math.PI) * 20, b ? 1 : 0); else blit(S.cat0, X, y - 9, b ? 1 : 0); break; }
+      case 'umbrella': { const u = ((t * .16) % 2 + 2) % 2, b = u > 1; blit(f(1.6) > .5 ? S.man1 : S.man0, x + (b ? 2 - u : u) * 30, y - 25, b ? 1 : 0); break; }
+      case 'gardener': blit(S.gardener, x, y - 18); for (let i = 0; i < 7; i++) { const u = ((t * 1.5 + i / 7) % 1 + 1) % 1; px(x + 16 + u * 5, y - 7 + u * u * 7, i & 1 ? C.wt4 : C.wt3); } break;
+      case 'smith': { const h = f(1.1) > .32; blit(h ? S.smith0 : S.smith1, x, y - 16 + (h ? 0 : 0)); rect(x + 14, y - 5, 9, 2, C.ir3); rect(x + 14, y - 5, 9, 1, C.ir4); rect(x + 16, y - 3, 5, 3, C.ir1); if (f(1.1) < .16) for (let i = 0; i < 7; i++) px(x + 17 + Math.cos(i * 2.1) * f(1.1) * 60, y - 7 - Math.abs(Math.sin(i * 1.7)) * f(1.1) * 60, i & 1 ? C.bs4 : C.bs3); break; }
+      case 'pigeon': for (let i = 0; i < 2; i++) blit(f(.9 + i * .3) > .6 ? S.pigeon1 : S.pigeon0, x + i * 13, y - 9, i); break;
+      case 'butterfly': for (let i = 0; i < 2; i++) { const a = t * 1.3 + i * 2.4; blit(f(5) > .5 ? S.butter1 : S.butter0, x + Math.sin(a) * 16 + i * 14, y + Math.sin(a * 1.7) * 8); } break;
+      case 'birds': for (let i = 0; i < 6; i++) { const X = x + ((t * 9) % 60) - Math.abs(i - 2.5) * 11 + 20, Y = y + (i - 2.5) * 6 + Math.sin(t * 2 + i) * 2, w = Math.sin(t * 9 + i * 1.3) * 3; for (let k = 1; k < 5; k++) { px(X + k, Y - w * k / 4, C.ir1); px(X - k, Y - w * k / 4, C.ir1); } px(X, Y, C.ir2); px(X, Y + 1, C.ir1); } break;
+      case 'smoke': for (let i = 0; i < 9; i++) { const u = ((t * .16 + i / 9) % 1 + 1) % 1, r = 2 + u * 7, X = x + Math.sin(u * 5 + i) * 4 + u * 20, Y = y - 2 - u * 62; for (let b = -r; b <= r; b++) for (let a = -r; a <= r; a++) if (a * a + b * b < r * r && dith(X + a | 0, Y + b | 0) > u * .9 + .05) px(X + a, Y + b, a + b < -r * .4 ? C.ba4 : C.ba3); } rect(x - 4, y - 7, 9, 7, C.ink0); rect(x - 3, y - 6, 7, 6, C.br2); rect(x - 4, y - 8, 9, 2, C.br3); break;
+      case 'laundry': { const w = d.w * T; for (let i = 0; i <= w; i++) { const Y = y + Math.round(Math.sin(i / w * Math.PI) * 6); px(x + i, Y, C.mo2); } for (let n = 0; n < 4; n++) { const a = 6 + n * (w - 14) / 4, cw = 10 + n % 2 * 3, ch = 14 + n * 3 % 7, col = [['mo', 4], ['sc', 2], ['ct', 3], ['mo', 3]][n]; for (let i = 0; i < cw; i++) { const Y0 = y + Math.round(Math.sin((a + i) / w * Math.PI) * 6) + 1; for (let j = 0; j < ch; j++) { const s = Math.round(Math.sin(j * .28 - t * 3 + n) * j * .12); px(x + a + i + s, Y0 + j, C[col[0] + clamp(col[1] - (i === 0 || i === cw - 1 || j === ch - 1 ? 1 : 0) - (Math.sin(i * .9 + j * .2 - t * 2) > .6 ? 1 : 0), 0, 4)]); } } } break; }
+      case 'boat': blit(S.boat, x, y - 9 + Math.round(Math.sin(t * 1.6) * 1.2)); break;
+      case 'fern': for (let i = 0; i < 9; i++) { const a = -Math.PI / 2 + (i - 4) * .33 + Math.sin(t * 1.4 + i) * .05, L = 15 + (i * 7 % 5) * 2; let X = x, Y = y; for (let k = 0; k < L; k++) { const b = a + (i - 4) * k * .012; X += Math.cos(b); Y += Math.sin(b); px(X, Y, C.lf2); if (k > 3 && k % 2 === 0) { const q = Math.round((1 - k / L) * 4) + 1; for (let m = 1; m <= q; m++) { px(X + m, Y + m * .6, m === q ? C.lf4 : C.lf3); px(X - m, Y + m * .6, m === q ? C.lf3 : C.lf1); } } } } break;
+    }
+  }
+  drawSign(g, cx, cy) {
+    const p = this.sim.p, d = Math.hypot(p.x - g.x * T, (p.y - g.y * T) * .8); const k = clamp((118 - d) / 34, 0, 1); if (k <= 0) return; const rows = SAY(g.t); let y = g.y * T - cy - rows.length * 6;
+    for (const r of rows) { const w = richW(r); richText(r, clamp(g.x * T - cx, w / 2 + 6, W - w / 2 - 6), y, k); y += 13; }
+  }
+}
+/* words in the world; {shut} and friends become whatever button this player has */
+const WORDS = {
+  shut: ['{shut} opens the lantern.', 'Nothing moves without it.'],
+  rot: ['Old wood. Time is what kills it.'],
+  rock: ['A stopped weight', 'is a step.'],
+  water: ['Water that has stopped will hold you.'],
+  throw: ['Hold {thr} to aim. Let go to throw.', '{up} throws high. {thr} calls it back.'],
+  far: ['{shut} works from any distance.'],
+  grow: ['It has been waiting', 'all night for morning.'],
+  dart: ['Stopped hands make good stairs.'],
+  ride: ['Stand on one. Then open the lantern.'],
+  moth: ['It only wants the light.'],
+  violet: ['{swap} turns the flame.', 'Violet burns the other way.'],
+  rise: ['What fell can un-fall.'],
+  shade: ['These walk when nothing else does.'],
+  dawn1: ['Morning, at last.'],
+  dawn2: ['They never knew it stopped.'],
+  dawn3: () => { const n = Game.total(); return n >= 60 ? ['You gave back all sixty minutes.', 'The hour is whole.'] : ['You gave back ' + n + ' of 60 minutes.', 'The rest are still out in the dark.']; },
+  dawn4: ['You can put the lantern down now.'],
+};
+let KEYNAMES = { shut: 'X', thr: 'C', swap: 'V', up: 'Up', jump: 'Z', act: 'Z', esc: 'Esc' };
+const SAY = k => typeof WORDS[k] === 'function' ? WORDS[k]() : WORDS[k];
+function keycap(n, x, y) { const w = Math.max(9, textW(n) + 6); rect(x, y - 2, w, 12, C.ui1); rect(x + 1, y - 3, w - 2, 13, C.ui1); rect(x + 1, y - 2, w - 2, 9, C.ui4); rect(x + 1, y + 7, w - 2, 2, C.ui2); text(n, x + w / 2, y - 1, C.ui0, .5); return w; }
+const richW = r => r.split(/(\{\w+\})/).filter(Boolean).reduce((a, s) => a + (s[0] === '{' ? Math.max(9, textW(KEYNAMES[s.slice(1, -1)]) + 6) + 2 : textW(s) + 1), 0);
+function richText(r, x, y, k = 1, al = .5) {
+  const parts = r.split(/(\{\w+\})/).filter(Boolean).map(s => s[0] === '{' ? { key: KEYNAMES[s.slice(1, -1)] } : { t: s }); let w = 0; for (const q of parts) { q.w = q.key ? Math.max(9, textW(q.key) + 6) + 2 : textW(q.t) + 1; w += q.w; }
+  x = Math.round(x - w * al); y = Math.round(y); if (k < 1) { const n = Math.floor(k * r.length); if (n < 3) return; }
+  for (const q of parts) { if (q.key) keycap(q.key, x, y); else { text(q.t, x, y, k > .7 ? C.ui0 : C.ui1, 0, C.ink0); } x += q.w; }
+}
+
+/* ───────── sound: the score obeys the lantern too ─────────
+   Music only advances while the light is open. Shut it and the last chord
+   hangs in the air. Burn violet and the song is played backwards. */
+const NOTE = n => 440 * Math.pow(2, (n - 69) / 12);
+const PC = { C: 0, Cs: 1, Db: 1, D: 2, Eb: 3, E: 4, F: 5, Fs: 6, G: 7, Ab: 8, A: 9, Bb: 10, B: 11 };
+const mel = s => s.trim().split(/\s+/).map(x => x === '.' ? 0 : PC[x.slice(0, -1)] + 12 * (+x.slice(-1) + 1));
+const CH = { m: [0, 3, 7], M: [0, 4, 7], 7: [0, 4, 10], m7: [0, 3, 10], M7: [0, 4, 11] };
+const chd = s => s.trim().split(/\s+/).map(x => { const [r, q] = x.split(':'); return { r: PC[r], n: CH[q || 'M'] }; });
+const SONGS = {
+  1: { bpm: 100, tick: .5, ch: chd('D:m Bb F C D:m G:m A:7 A:7 Bb C F D:m G:m D:m A:7 D:m'), m: mel(`A4 . . . D5 .  F5 . E5 . D5 .  C5 . . . A4 .  G4 . A4 . C5 .  A4 . . . D5 .  G5 . F5 . D5 .  E5 . . . Cs5 .  E5 . . . . .
+     F5 . . . D5 .  E5 . D5 . C5 .  A5 . . . F5 .  E5 . F5 . D5 .  Bb4 . D5 . G5 .  F5 . . E5 D5 .  Cs5 . E5 . A4 .  D5 . . . . .`) },
+  2: { bpm: 84, tick: .28, run: 1, ch: chd('G:M7 D E:m7 C:M7 A:m7 B:m7 C:M7 D E:m B:m C G A:m E:m C:M7 D'), m: mel(`B4 . . D5 . .  A4 . . . . Fs4  G4 . . B4 . .  E5 . . D5 . .  C5 . B4 C5 . E5  D5 . . B4 . .  G5 . . Fs5 . E5  D5 . . . . .
+     E5 . . G5 . .  Fs5 . . D5 . .  E5 . D5 C5 . .  B4 . . . . D5  C5 . . E5 . .  G5 . Fs5 G5 . B5  A5 . . G5 . E5  Fs5 . . D5 . .`) },
+  3: { bpm: 122, tick: 1, drive: 1, ch: chd('C:m C:m Ab Ab F:m F:m G G:7 Eb Bb Ab Eb F:m C:m G:7 C:m'), m: mel(`G5 . . . Eb5 .  D5 . Eb5 . C5 .  Eb5 . . . C5 .  Ab4 . . . . .  F5 . . . C5 .  Ab5 . G5 . F5 .  D5 . . . B4 .  G4 . B4 . D5 .
+     G5 . . . Bb5 .  F5 . . . D5 .  Eb5 . . . C5 .  Bb4 . Eb5 . G5 .  Ab5 . . . F5 .  G5 . Eb5 . C5 .  D5 . F5 . B4 .  C5 . . . . .`) },
+  4: { bpm: 104, tick: .35, ch: chd('D G A D B:m E:m A:7 A:7 G A Fs:m B:m E:m D A:7 D'), m: mel(`A4 . . . D5 .  G5 . Fs5 . D5 .  Cs5 . . . A4 .  A4 . B4 . D5 .  B4 . . . D5 .  G5 . Fs5 . E5 .  E5 . . . Cs5 .  E5 . . . . .
+     B5 . . . G5 .  A5 . G5 . E5 .  A5 . . . Fs5 .  D5 . Fs5 . B5 .  G5 . . . E5 .  Fs5 . E5 . D5 .  Cs5 . E5 . A5 .  D5 . . . . .`) },
+};
+const Snd = {
+  ctx: null, song: null, pos: 0, dir: 0, layers: 4, volM: .8, volS: .8, next: 0, chord: null,
+  init() {
+    if (this.ctx) { if (this.ctx.state !== 'running') this.ctx.resume().catch(() => { }); return; }
+    const AC = globalThis.AudioContext || globalThis.webkitAudioContext; if (!AC) return;
+    try {
+      const c = this.ctx = new AC({ latencyHint: 'interactive' }), g = v => { const n = c.createGain(); n.gain.value = v; return n; };
+      const comp = c.createDynamicsCompressor(); comp.threshold.value = -16; comp.ratio.value = 4; comp.connect(c.destination); this.master = g(.9); this.master.connect(comp);
+      this.mus = g(this.volM); this.sfx = g(this.volS); this.mus.connect(this.master); this.sfx.connect(this.master);
+      this.lp = c.createBiquadFilter(); this.lp.type = 'lowpass'; this.lp.frequency.value = 500; this.lp.Q.value = .4; this.band = g(.0001); this.lp.connect(this.band); this.band.connect(this.mus);
+      const len = c.sampleRate * 2.6, ir = c.createBuffer(2, len, c.sampleRate); for (let k = 0; k < 2; k++) { const d = ir.getChannelData(k); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2.6) * (i < 400 ? i / 400 : 1); }
+      this.rev = c.createConvolver(); this.rev.buffer = ir; const rg = g(.5); this.rev.connect(rg); rg.connect(this.master); this.revM = g(.55); this.revM.connect(this.rev); this.band.connect(this.revM); this.revS = g(.35); this.sfx.connect(this.revS); this.revS.connect(this.rev);
+      const nb = this.nb = c.createBuffer(1, c.sampleRate * 2, c.sampleRate), nd = nb.getChannelData(0); for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
+      /* the held chord you hear in the dark */
+      this.hold = g(.0001); const hf = c.createBiquadFilter(); hf.type = 'lowpass'; hf.frequency.value = 620; this.hold.connect(hf); hf.connect(this.mus); hf.connect(this.revM);
+      this.hv = [0, 1, 2, 3].map(i => { const o = c.createOscillator(), o2 = c.createOscillator(), q = g(.16); o.type = 'triangle'; o2.type = 'sine'; o.detune.value = -5 + i * 3; o2.detune.value = 7 - i * 3; o.connect(q); o2.connect(q); q.connect(this.hold); o.start(); o2.start(); return [o, o2]; });
+      const lfo = c.createOscillator(), lg = g(160); lfo.frequency.value = .11; lfo.connect(lg); lg.connect(hf.frequency); lfo.start();
+      /* weather, heard only when it can fall */
+      const loop = (f, q, type) => { const s = c.createBufferSource(); s.buffer = nb; s.loop = true; const b = c.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = q; const v = g(.0001); s.connect(b); b.connect(v); v.connect(this.sfx); s.start(0, Math.random()); return v; };
+      this.rain = loop(3400, .5, 'highpass'); this.rain2 = loop(900, .7, 'bandpass'); this.wind = loop(240, 2.2, 'bandpass'); this.next = c.currentTime + .05; this.hush(true);
+    } catch (e) { this.ctx = null; }
+  },
+  vols(m, s) { this.volM = m; this.volS = s; if (this.ctx) { this.mus.gain.setTargetAtTime(m, this.ctx.currentTime, .05); this.sfx.gain.setTargetAtTime(s, this.ctx.currentTime, .05); } },
+  play(n, layers = 4) { this.layers = layers; if (this.song !== SONGS[n]) { this.song = SONGS[n]; this.act = n; this.pos = 0; this.chord = null; } },
+  to(p, v, t = .1) { p.setTargetAtTime(Math.max(.0001, v), this.ctx.currentTime, t); },
+  /* dir: 1 forward, -1 backward, 0 stopped */
+  flow(dir) { if (dir !== this.dir) { this.dir = dir; if (this.ctx) { this.next = this.ctx.currentTime + .03; this.hush(dir === 0); } } },
+  hush(on) {
+    if (!this.ctx) return; const wet = this.act === 1; this.to(this.lp.frequency, on ? 260 : 7200, on ? .10 : .05); this.to(this.band.gain, on ? .0001 : .9, on ? .22 : .04); this.to(this.hold.gain, on ? .13 : .03, on ? .5 : .16);
+    this.to(this.rain.gain, on || !wet ? .0001 : .026, on ? .05 : .08); this.to(this.rain2.gain, on || !wet ? .0001 : .02, on ? .05 : .08); this.to(this.wind.gain, on ? .05 : .03, .4);
+  },
+  tick() {
+    if (!this.ctx || !this.song || this.ctx.state !== 'running') return; const c = this.ctx, s = this.song, sp = 60 / s.bpm / 2, N = s.m.length;
+    if (!this.chord) this.setHold(s.ch[0]);
+    if (this.dir === 0) { this.next = c.currentTime + .03; return; }
+    if (this.next < c.currentTime - .2) this.next = c.currentTime + .02;
+    while (this.next < c.currentTime + .09) { const i = ((this.pos % N) + N) % N; this.stepAt(i, this.next, sp); this.pos += this.dir; this.next += sp; }
+  },
+  setHold(ch) { this.chord = ch; const t = this.ctx.currentTime, r = 48 + ch.r - (ch.r > 7 ? 12 : 0); [r - 12, r + ch.n[2], r + 12 + ch.n[1], r + 12 + ch.n[2]].forEach((n, i) => { for (const o of this.hv[i]) o.frequency.setTargetAtTime(NOTE(n), t, .12); }); },
+  stepAt(i, t, sp) {
+    const s = this.song, L = this.layers, bar = Math.floor(i / 6), q = i % 6, ch = s.ch[bar % s.ch.length], rev = this.dir < 0, r = 36 + ch.r + (ch.r < 3 ? 12 : 0), n = s.m[i];
+    if (q === (rev ? 5 : 0)) this.setHold(ch);
+    if (n) { this.box(n, t, .34, rev); if (L >= 4) this.box(n + 12, t + .012, .09, rev); }
+    if (q === 0) this.bass(r, t, sp * 5, rev);
+    if (s.drive) { const seq = [0, 2, 3, 1, 3, 2][q], k = seq === 3 ? 12 : ch.n[seq]; this.harp(r + 12 + k, t, .15 + (q === 0 ? .06 : 0), rev); }
+    else if (s.run) { if (L >= 2 || q % 2 === 0) this.harp(r + 24 + [0, ch.n[1], ch.n[2], 12, ch.n[2], ch.n[1]][q], t, .12, rev); }
+    else if (q === 2 || q === 4) { this.harp(r + 12 + ch.n[1], t, .13, rev); this.harp(r + 12 + ch.n[2], t + .01, .11, rev); }
+    if (L >= 3 && q === 0) this.pad(ch, r + 12, t, sp * 6);
+    if (L >= 4 && bar >= 8 && q === 3) this.box(r + 36 + ch.n[(bar + 1) % 3], t, .1, rev);
+    if (q % 2 === 0) this.clock(t, (q === 0 ? .055 : .03) * s.tick, bar & 1 ? 1500 : 1900);
+  },
+  env(g, t, v, a, d, rev) { g.gain.setValueAtTime(.0001, t); if (rev) { g.gain.exponentialRampToValueAtTime(v, t + d * .55); g.gain.exponentialRampToValueAtTime(.0001, t + d * .55 + .05); } else { g.gain.exponentialRampToValueAtTime(v, t + a); g.gain.exponentialRampToValueAtTime(.0001, t + a + d); } },
+  osc(type, f, t, d, v, out, o = {}) { const c = this.ctx, x = c.createOscillator(), g = c.createGain(); x.type = type; x.frequency.setValueAtTime(f, t); if (o.to) x.frequency.exponentialRampToValueAtTime(o.to, t + (o.tt || d)); this.env(g, t, v, o.a || .004, d, o.rev); x.connect(g); g.connect(out); x.start(t); x.stop(t + d + .2); },
+  box(n, t, v, rev) { const f = NOTE(n); this.osc('sine', f, t, 1.5, v * .5, this.lp, { rev }); this.osc('sine', f * 3.01, t, .4, v * .14, this.lp, { rev }); this.osc('sine', f * 5.4, t, .12, v * .09, this.lp, { rev }); this.osc('triangle', f * 2, t, .6, v * .07, this.lp, { rev }); },
+  harp(n, t, v, rev) { const f = NOTE(n); this.osc('triangle', f, t, .8, v * .7, this.lp, { rev }); this.osc('sine', f * 2, t, .3, v * .25, this.lp, { rev }); },
+  bass(n, t, d, rev) { this.osc('sine', NOTE(n), t, d, .2, this.lp, { a: .02, rev }); this.osc('triangle', NOTE(n), t, d * .6, .09, this.lp, { a: .01, rev }); },
+  pad(ch, r, t, d) { const c = this.ctx; for (const k of ch.n) for (const dt of [-6, 6]) { const o = c.createOscillator(), g = c.createGain(), f = c.createBiquadFilter(); o.type = 'sawtooth'; o.detune.value = dt; o.frequency.value = NOTE(r + 12 + k); f.type = 'lowpass'; f.frequency.value = 780; g.gain.setValueAtTime(.0001, t); g.gain.linearRampToValueAtTime(.02, t + d * .4); g.gain.linearRampToValueAtTime(.0001, t + d * 1.15); o.connect(f); f.connect(g); g.connect(this.lp); o.start(t); o.stop(t + d * 1.2); } },
+  clock(t, v, f) { this.nz(t, .02, v, f, 9, this.lp); },
+  nz(t, d, v, f, q, out, to, type = 'bandpass', a = .002) { const c = this.ctx, s = c.createBufferSource(), b = c.createBiquadFilter(), g = c.createGain(); s.buffer = this.nb; b.type = type; b.Q.value = q; b.frequency.setValueAtTime(f, t); if (to) b.frequency.exponentialRampToValueAtTime(to, t + d); g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(v, t + a); g.gain.exponentialRampToValueAtTime(.0001, t + a + d); s.connect(b); b.connect(g); g.connect(out); s.start(t, Math.random() * 1.5); s.stop(t + a + d + .05); },
+  /* one short sound for each thing that can happen */
+  fx(n, a, act, vol = 1) {
+    if (!this.ctx || this.ctx.state !== 'running') return; const t = this.ctx.currentTime + .001, o = this.sfx, O = (ty, f, d, v, q) => this.osc(ty, f, t + ((q && q.at) || 0), d, v * vol * 1.5, o, q), Z = (d, v, f, q, to, ty, at = 0, aa) => this.nz(t + at, d, v * vol * 2.6, f, q, o, to, ty, aa), r = Math.random();
+    const root = this.chord ? this.chord.r : 2, inC = k => 72 + root + (this.chord ? this.chord.n : [0, 4, 7])[k % 3] + 12 * Math.floor(k / 3);
+    switch (n) {
+      case 'step': act === 2 ? Z(.05, .05, 700 + r * 300, 1, 300, 'lowpass') : act === 3 ? (Z(.03, .09, 420 + r * 90, 3), O('sine', 130 + r * 20, .04, .05)) : (Z(.03, .06, 1500 + r * 500, 2), Z(.05, .03, 3500, .6, 0, 'highpass')); break;
+      case 'jump': O('triangle', 210, .13, .12, { to: 420 }); Z(.08, .05, 900, 1, 2200); break;
+      case 'land': Z(.07, clamp(a / 1100, .04, .22), 360, 1, 120, 'lowpass'); O('sine', 110, .09, clamp(a / 1200, .03, .18), { to: 55 }); break;
+      case 'bonk': O('square', 120, .05, .04, { to: 70 }); break;
+      case 'open': Z(.03, .16, 2600, 4); Z(.02, .12, 1800, 5, 0, 'bandpass', .045); Z(.3, .12, 300, .8, 1500, 'bandpass', .02, .05); O('sine', 330, .5, .07, { to: 660, a: .06 }); break;
+      case 'close': Z(.03, .18, 1500, 4); Z(.03, .14, 900, 5, 0, 'bandpass', .04); O('sine', 520, .22, .06, { to: 180 }); Z(.25, .05, 1400, .7, 260); break;
+      case 'swap': for (let i = 0; i < 4; i++) O('sine', NOTE(inC(a > 0 ? i : 3 - i)), .5, .08, { at: i * .05, rev: a < 0 }); Z(.35, .1, a > 0 ? 500 : 2400, 1, a > 0 ? 2600 : 400); break;
+      case 'throw': Z(.2, .12, 700, 1.4, 1900); break;
+      case 'clink': if (a > 25) { const v = clamp(a / 900, .03, .14); O('sine', 1900 + r * 300, .1, v); O('sine', 3170 + r * 200, .06, v * .6); Z(.02, v, 2500, 4); } break;
+      case 'recall': Z(.35, .09, 500, 1.4, 2600, 'bandpass', 0, .16); break;
+      case 'catch': O('triangle', 700, .08, .1, { to: 900 }); Z(.03, .12, 1700, 4); break;
+      case 'minute': for (let i = 0; i < 4; i++) { const f = NOTE(inC(i + (a % 3)) + 12); O('sine', f, .7, .12, { at: i * .06 }); O('sine', f * 3, .15, .03, { at: i * .06 }); } break;
+      case 'lamp': Z(.4, .16, 400, .8, 1800, 'bandpass', 0, .03); [0, 1, 2, 3, 4].forEach(i => O('sine', NOTE(inC(i)), 1.4, .08, { at: .05 + i * .07 })); break;
+      case 'creak': Z(.09, .05 * (r > .5 ? 1 : .3), 500 + r * 500, 14, 300 + r * 200); break;
+      case 'snap': Z(.05, .1, 1300 + r * 600, 2, 500); O('square', 170 + r * 70, .04, .04, { to: 90 }); break;
+      case 'mend': O('sine', 500 + r * 500, .14, .05, { rev: 1 }); Z(.1, .05, 600, 3, 1600, 'bandpass', 0, .08); break;
+      case 'drop': Z(.05, .13, 900, 5); O('triangle', 300, .3, .04, { to: 90 }); break;
+      case 'shatter': Z(.3, .24, 900, .7, 160, 'lowpass'); for (let i = 0; i < 4; i++) O('sine', 900 + Math.random() * 1600, .2, .04, { at: i * .03 }); O('sine', 90, .2, .22, { to: 40 }); break;
+      case 'unshatter': Z(.3, .16, 200, .7, 1200, 'lowpass', 0, .22); break;
+      case 'thud': O('sine', 95, .3, .3, { to: 38 }); Z(.15, .2, 300, 1, 100, 'lowpass'); break;
+      case 'fire': Z(.05, .1, 1500, 3); O('triangle', 784, .09, .09); O('triangle', 622, .14, .09, { at: .1 }); break;
+      case 'dartbreak': O('sine', 2400, .12, .05); Z(.04, .08, 3200, 3); break;
+      case 'bloom': [0, 2, 4, 5].forEach((k, i) => O('sine', NOTE(inC(k)), .9, .07, { at: i * .08, a: .02 })); break;
+      case 'wilt': O('triangle', 420, .5, .06, { to: 160 }); break; case 'sprout': O('sine', 300, .2, .06, { to: 700 }); break;
+      case 'wake': for (let i = 0; i < 5; i++) Z(.03, .07, 900 + i * 60, 2, 0, 'bandpass', i * .045); break;
+      case 'shade': O('sine', 92, 1.2, .16, { to: 70, a: .3 }); Z(.9, .06, 1400, 3, 500, 'bandpass', 0, .4); break;
+      case 'ratchet': Z(.02, .08, 1100, 6); break;
+      case 'die': Z(.5, .24, 2600, .7, 220, 'lowpass'); O('sine', 440, .5, .12, { to: 70 }); if (a === 'water') Z(.4, .2, 700, .8, 200); break;
+      case 'respawn': Z(.3, .08, 400, 1, 1600, 'bandpass', 0, .12); break;
+      case 'bell': { const f = 146.8; for (const [k, v, d] of [[1, .22, 4], [2, .16, 3], [2.4, .12, 2.4], [3.01, .07, 1.8], [4.2, .06, 1.2], [5.43, .03, .8]]) this.osc('sine', f * k, t, d, v * vol * .8, o, { a: .003 }); Z(.04, .1, 1800, 3); break; }
+      case 'win': [0, 1, 2, 3, 4, 6].forEach((k, i) => O('sine', NOTE(inC(k)), 1.2, .09, { at: i * .09 })); break;
+      case 'move': Z(.02, .1, 1700, 8); break; case 'ok': O('sine', NOTE(inC(0)), .4, .1); O('sine', NOTE(inC(2)), .5, .1, { at: .07 }); break; case 'no': O('triangle', 150, .12, .08); break;
+    }
+  },
+};
+
+/* ───────── the game around the simulation ───────── */
+const GIFTS = { 5: ['You found the lantern\u2019s chain.', 'It can leave your hand now.'], 9: ['The flame has learned', 'to burn backward.'] };
+GLYPH['\u2019'] = GLYPH["'"];
+const Save = {
+  d: { v: 1, un: 1, got: Array(12).fill(0), done: Array(12).fill(0), best: Array(12).fill(0), deaths: 0, frames: 0, vm: .8, vs: .8 },
+  load() { try { const s = JSON.parse(localStorage.getItem('wicktock') || 'null'); if (s && s.v === 1) this.d = { ...this.d, ...s }; } catch (e) { } },
+  put() { try { localStorage.setItem('wicktock', JSON.stringify(this.d)); } catch (e) { } },
+};
+const bits = n => { let c = 0; while (n) { c += n & 1; n >>= 1; } return c; };
+/* ── input: keys, pad and thumbs all end up as the same eight switches ── */
+const Input = {
+  key: {}, latch: {}, touch: {}, pad: {}, menu: [], dev: 'key',
+  map: { ArrowLeft: 'l', KeyA: 'l', ArrowRight: 'r', KeyD: 'r', ArrowUp: 'u', KeyW: 'u', ArrowDown: 'd', KeyS: 'd', Space: 'jump', KeyZ: 'jump', KeyX: 'shut', KeyJ: 'shut', KeyC: 'thr', KeyK: 'thr', KeyV: 'swap', KeyL: 'swap' },
+  names() {
+    const l = this.lay || {}; const k = (c, d) => (l[c] || d).toUpperCase();
+    KEYNAMES = this.dev === 'pad' ? { shut: 'X', thr: 'B', swap: 'Y', up: 'Up', jump: 'A', act: 'A', esc: 'Start' } : this.dev === 'touch' ? { shut: 'Lantern', thr: 'Throw', swap: 'Violet', up: 'Slide up', jump: 'Jump', act: 'Jump', esc: 'II' } : { shut: k('KeyX', 'X'), thr: k('KeyC', 'C'), swap: k('KeyV', 'V'), up: 'Up', jump: 'Space', act: 'Space', esc: 'Esc', redo: 'R' };
+  },
+  bind() {
+    addEventListener('keydown', e => {
+      const a = this.map[e.code]; if (a || ['Escape', 'Enter', 'KeyP', 'KeyR', 'KeyM'].includes(e.code)) e.preventDefault(); if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return; Snd.init(); if (this.dev !== 'key') { this.dev = 'key'; this.names(); document.body.classList.remove('touch'); }
+      if (a) this.key[a] = this.latch[a] = 1; const m = { ArrowLeft: 'l', KeyA: 'l', ArrowRight: 'r', KeyD: 'r', ArrowUp: 'u', KeyW: 'u', ArrowDown: 'd', KeyS: 'd', Space: 'ok', KeyZ: 'ok', Enter: 'ok', KeyX: 'ok', Escape: 'esc', KeyP: 'esc', KeyR: 'redo', KeyM: 'mute' }[e.code]; if (m) this.menu.push(m);
+    });
+    addEventListener('keyup', e => { const a = this.map[e.code]; if (a) this.key[a] = 0; });
+    addEventListener('blur', () => { this.key = {}; this.touch = {}; Game.hide(); }); document.addEventListener('visibilitychange', () => { if (document.hidden) Game.hide(); });
+    try { navigator.keyboard && navigator.keyboard.getLayoutMap && navigator.keyboard.getLayoutMap().then(m => { this.lay = {}; for (const c of ['KeyX', 'KeyC', 'KeyV']) if (m.get(c)) this.lay[c] = m.get(c); this.names(); }).catch(() => { }); } catch (e) { }
+  },
+  poll() {
+    let g = null; try { g = [...(navigator.getGamepads ? navigator.getGamepads() : [])].find(Boolean); } catch (e) { } if (!g) return; const b = i => g.buttons[i] && g.buttons[i].pressed ? 1 : 0, was = this.pad, x = g.axes[0] || 0, y = g.axes[1] || 0;
+    const n = { l: x < -.35 || b(14) ? 1 : 0, r: x > .35 || b(15) ? 1 : 0, u: y < -.5 || b(12) ? 1 : 0, d: y > .5 || b(13) ? 1 : 0, jump: b(0), shut: b(2) || b(7), thr: b(1) || b(5), swap: b(3), esc: b(9) };
+    for (const k in n) if (n[k] && !was[k]) { if (this.dev !== 'pad') { this.dev = 'pad'; this.names(); } Snd.init(); const m = { jump: 'ok', l: 'l', r: 'r', u: 'u', d: 'd', esc: 'esc' }[k]; if (m) this.menu.push(m); } this.pad = n;
+  },
+  read() { const o = {}; for (const k of ['l', 'r', 'u', 'd', 'jump', 'shut', 'thr', 'swap']) o[k] = this.key[k] || this.latch[k] || this.touch[k] || this.pad[k] ? 1 : 0; this.latch = {}; if (o.u && !this.touch.u && !this.pad.u && !(Game.sim && Game.sim.lan.aim)) o.jump = 1; return o; },
+};
+
+const Game = {
+  st: 'title', t: 0, sel: 1, hand: 1, lvl: 0, iris: null, fade: 0, dawn: 0, menuSel: 0,
+  total() { return Save.d.got.reduce((a, b) => a + bits(b), 0); },
+  start() {
+    Save.load(); Input.names(); Input.bind(); this.setupCanvas(); this.setupTouch(); this.makeHub(); this.sel = this.hand = Math.min(HOURS, Save.d.un); this.toTitle(); let last = performance.now(), acc = 0;
+    const loop = now => { requestAnimationFrame(loop); acc += Math.min(.1, (now - last) / 1000); last = now; let n = 0; while (acc >= DT && n < 5) { acc -= DT; this.tick(); n++; } if (n === 5) acc = 0; if (n) this.render(); };
+    requestAnimationFrame(loop);
+  },
+  setupCanvas() {
+    this.cv = document.getElementById('game'); this.cx2 = this.cv.getContext('2d', { alpha: false }); this.low = document.createElement('canvas'); this.low.width = W; this.low.height = H; this.lx = this.low.getContext('2d'); this.img = this.lx.createImageData(W, H); this.out = new Uint32Array(this.img.data.buffer);
+    const fit = () => { const b = document.getElementById('stage').getBoundingClientRect(), dpr = Math.min(3, devicePixelRatio || 1); let k = Math.min(b.width / W, b.height / H); const ki = Math.floor(k * dpr) / dpr; if (ki / k > .86) k = ki; const s = Math.max(1, Math.ceil(k * dpr - .001)); this.cv.width = W * s; this.cv.height = H * s; this.cv.style.width = W * k + 'px'; this.cv.style.height = H * k + 'px'; this.cv.style.imageRendering = Math.abs(k * dpr - s) < .01 ? 'pixelated' : 'auto'; this.cx2.imageSmoothingEnabled = false; };
+    fit(); addEventListener('resize', fit); new ResizeObserver(fit).observe(document.getElementById('stage'));
+    this.cv.addEventListener('pointerdown', e => { Snd.init(); this.click(e); });
+  },
+  /* the dial can be read with a finger or a mouse as well */
+  click(e) {
+    const b = this.cv.getBoundingClientRect(), x = (e.clientX - b.left) / b.width * W, y = (e.clientY - b.top) / b.height * H;
+    if (this.st === 'title') Input.menu.push('ok');
+    else if (this.st === 'hub') { const dx = x - HUB.x, dy = y - HUB.y, d = Math.hypot(dx, dy); if (d < HUB.r + 8 && d > 24) { const h = ((Math.round((Math.atan2(dy, dx) + Math.PI / 2) / TAU * 12) + 11) % 12 + 12) % 12 + 1; if (h === this.sel) Input.menu.push('ok'); else if (h <= Save.d.un) { this.sel = h; Snd.fx('move'); } else Snd.fx('no'); } else if (x > 236) Input.menu.push('ok'); }
+    else if (this.st === 'play' && x > W - 26 && y < 22) Input.menu.push('esc');
+    else if (this.st === 'pause') { const i = Math.floor((y - 78) / 16); if (i >= 0 && i < this.items().length) { this.menuSel = i; this.pick(x > W / 2 ? 1 : 0, true); } }
+    else if (this.st === 'end') Input.menu.push('ok');
+  },
+  setupTouch() {
+    const p = document.getElementById('pad'), mk = (id, k, s, map) => { const b = document.createElement('div'); b.className = 'tb ' + id; const c = document.createElement('canvas'); c.width = s.w; c.height = s.h; const q = c.getContext('2d'), im = q.createImageData(s.w, s.h); for (let i = 0; i < s.d.length; i++) if (s.d[i]) { let v = s.d[i]; if (map) v = map[v] || v; const [r, g, bb] = PAL[v]; im.data.set([r, g, bb, 255], i * 4); } q.putImageData(im, 0, 0); b.appendChild(c); const l = document.createElement('span'); l.textContent = { jump: 'Jump', shut: 'Lantern', thr: 'Throw', swap: 'Violet' }[k] || ''; b.appendChild(l); p.appendChild(b); return b; };
+    const arrow = spr(KEY, ['....kk', '...k5k', '..k54k', '.k543k', 'k5433k', '.k433k', '..k33k', '...k3k', '....kk']), move = document.createElement('div'); move.className = 'stick'; move.innerHTML = '<i></i><b></b>'; p.appendChild(move); for (const f of [0, 1]) { const c = mk('ar' + f, '', arrow); c.className = 'ar ar' + f; move.insertBefore(c, move.lastChild); }
+    const vm = {}; for (let i = 0; i < 4; i++) vm[C['fl' + i]] = C['vi' + i]; const boots = spr(KEY, ['..kkkk....', '..koOk....', '..koOk....', '..koOkkk..', '..koOOOok.', '..koooooBk', '..kkkkkkkk', '5...5...5.', '.5.5.5.5..', '..5...5...']);
+    const chain = spr(KEY, ['...kkk....', '..kJ.Jk...', '..kJ.Jk...', '...kJkkk..', '....kJ.Jk.', '....kJ.Jk.', '.....kJk..', '...k5k....', '..k555k...', '...k5k....']);
+    this.btn = { jump: mk('j', 'jump', boots), shut: mk('s', 'shut', S.lanOpen), thr: mk('t', 'thr', chain), swap: mk('w', 'swap', S.lanOpen, vm) };
+    const useTouch = () => { if (Input.dev !== 'touch') { Input.dev = 'touch'; Input.names(); document.body.classList.add('touch'); dispatchEvent(new Event('resize')); } };
+    addEventListener('touchstart', useTouch, { passive: true }); if (matchMedia('(pointer:coarse)').matches && !matchMedia('(any-pointer:fine)').matches) useTouch();
+    for (const k in this.btn) { const b = this.btn[k]; let oy = 0; b.addEventListener('pointerdown', e => { e.preventDefault(); b.setPointerCapture(e.pointerId); Snd.init(); Input.touch[k] = Input.latch[k] = 1; oy = e.clientY; b.classList.add('on'); if (k === 'jump') Input.menu.push('ok'); }); b.addEventListener('pointermove', e => { if (k === 'thr' && Input.touch.thr) { const d = e.clientY - oy; Input.touch.u = d < -18 ? 1 : 0; Input.touch.d = d > 18 ? 1 : 0; } }); const up = () => { Input.touch[k] = 0; if (k === 'thr') setTimeout(() => { Input.touch.u = Input.touch.d = 0; }, 60); b.classList.remove('on'); }; b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); }
+    const knob = move.querySelector('b'); let id = null, cx = 0; const set = x => { const d = clamp(x - cx, -38, 38); knob.style.transform = `translateX(${d}px)`; const l = d < -9 ? 1 : 0, r = d > 9 ? 1 : 0; if (l && !Input.touch.l) Input.menu.push('l'); if (r && !Input.touch.r) Input.menu.push('r'); Input.touch.l = l; Input.touch.r = r; };
+    move.addEventListener('pointerdown', e => { e.preventDefault(); Snd.init(); id = e.pointerId; move.setPointerCapture(id); const b = move.getBoundingClientRect(); cx = b.left + b.width / 2; set(e.clientX); }); move.addEventListener('pointermove', e => { if (e.pointerId === id) set(e.clientX); }); const end = () => { id = null; cx = 0; knob.style.transform = ''; Input.touch.l = Input.touch.r = 0; }; move.addEventListener('pointerup', end); move.addEventListener('pointercancel', end);
+    p.addEventListener('contextmenu', e => e.preventDefault());
+  },
+  hide() { if (this.st === 'play' && this.sim && !this.sim.p.won) { this.st = 'pause'; this.menuSel = 0; } if (Snd.ctx) Snd.flow(0); },
+
+  toTitle() { this.load(1); this.st = 'title'; this.t = 0; this.iris = null; Snd.play(1, 1); },
+  load(n) {
+    const L = LEVELS[n - 1]; this.lvl = n; this.sim = new Sim(L); this.sim.got = 0; this.view = new View(this.sim); this.view.old = n <= 12 ? Save.d.got[n - 1] : 0; this.dawn = 0; buildLUT(L.act, 0); this.frames = 0; this.card = 0; this.stall = 0;
+    if (this.btn) { this.btn.thr.style.display = L.throw ? '' : 'none'; this.btn.swap.style.display = L.violet ? '' : 'none'; }
+    Snd.play(L.dawn ? 4 : L.act, L.dawn ? 4 : ((n - 1) % 4) + 1);
+  },
+  play(n) { this.load(n); this.st = 'play'; this.card = 1; this.iris = { r: 0, v: 1 }; },
+  toHub(from) { this.st = 'hub'; this.t = 0; this.go = 0; this.iris = { r: 0, v: 1 };   // the level closed to black, so the clock has to open again
+    this.pend = from || null; Snd.play(1, 1); buildLUT(3, 0); if (from) { this.sel = from.n; this.hand = from.n; } },
+
+  tick() {
+    this.t++; Input.poll(); Snd.tick(); const m = Input.menu.shift();
+    if (m === 'mute') { const on = Save.d.vm + Save.d.vs > 0; Save.d.vm = Save.d.vs = on ? 0 : .8; Snd.vols(Save.d.vm, Save.d.vs); Save.put(); }
+    if (Snd.ctx && !this.vset) { this.vset = 1; Snd.vols(Save.d.vm, Save.d.vs); }
+    switch (this.st) {
+      case 'title':
+        this.sim.step({}); this.view.tick(this.sim.ev); Snd.flow(0);
+        if (this.leave) { if (++this.leave > 34) { this.leave = 0; if (Save.d.un > 1 || Save.d.done[0]) this.toHub(); else { this.st = 'play'; this.card = 1; this.iris = null; } } }
+        else if (m && m !== 'mute' && this.t > 20) { this.leave = 1; Snd.fx('ok'); } break;
+      case 'hub': this.tickHub(m); break;
+      case 'play': this.tickPlay(m); break;
+      case 'pause': this.tickPause(m); break;
+      case 'end': Snd.flow(1); this.sim.step({}); this.view.tick(this.sim.ev); if (this.t > 120 && m && m !== 'mute') { this.sel = 12; this.toHub(); } break;
+    }
+  },
+  tickPlay(m) {
+    const s = this.sim, L = s.L, p = s.p; if (m === 'esc') { this.st = 'pause'; this.menuSel = 0; Snd.fx('close'); return; } if (m === 'redo' && !p.dead && !p.won && !L.dawn) s.die('self');
+    if (this.card) this.card++; this.frames++; Save.d.frames++; this.stall = p.dead || p.won || s.ev.some(e => e[0] === 'lamp' || e[0] === 'minute') ? 0 : (this.stall || 0) + 1;
+    s.step(Input.read()); const v = this.view; v.tick(s.ev);
+    for (const [n, x, y, a] of s.ev) {
+      const d = Math.hypot(x - p.x, y - p.y), vol = clamp(1.25 - d / 230, .15, 1); Snd.fx(n, a, L.act, ['jump', 'land', 'minute', 'die', 'open', 'close', 'win'].includes(n) ? 1 : vol);
+      if (n === 'minute') { Save.d.got[this.lvl - 1] |= 1 << a; Save.put(); } if (n === 'die') { Save.d.deaths++; Save.put(); } if (n === 'respawn') this.iris = { r: 0, v: 1 };
+    }
+    if (v.step) { v.step = 0; if (Math.abs(p.vx) > 30) Snd.fx('step', 0, L.act); }
+    Snd.flow(L.dawn ? 1 : p.dead ? 0 : s.lan.r > 20 ? s.flame : 0);
+    if (p.dead === 14) this.iris = { r: 260, v: -1 };
+    if (p.won === 30) this.iris = { r: 260, v: -1 };
+    if (p.won > 72) { this.finish(); return; }
+    if (L.dawn) { const was = this.dawn; this.dawn = clamp((this.frames - 70) / 260, 0, 1); if (this.dawn !== was) buildLUT(1, this.dawn); if (p.x > 142 * T) { this.st = 'end'; this.t = 0; } }
+    this.tickIris();
+  },
+  tickIris() { const i = this.iris; if (!i) return; i.r += i.v > 0 ? 3 + i.r * .075 : -(3 + i.r * .075); if (i.v > 0 && i.r > 300) this.iris = null; if (i.v < 0 && i.r < 0) i.r = 0; },
+  finish() {
+    const n = this.lvl, d = Save.d, first = !d.done[n - 1]; d.done[n - 1] = 1; d.un = Math.max(d.un, Math.min(12, n + 1)); if (!d.best[n - 1] || this.frames < d.best[n - 1]) d.best[n - 1] = this.frames; Save.put();
+    if (n === 12) { for (let i = 0; i < 3; i++) setTimeout(() => Snd.fx('bell'), i * 900); this.play(13); return; }
+    this.toHub({ n, old: this.view.old, now: d.got[n - 1], next: n + 1, first });
+  },
+  items() { return ['Resume', this.sim.L.dawn ? null : 'Back to the last lamp', 'Leave for the clock', 'Music', 'Sound', document.fullscreenEnabled ? 'Full screen' : null].filter(Boolean); },
+  pick(dir, tap) {
+    const it = this.items()[this.menuSel], step = (k) => { let v = Math.round(Save.d[k] * 5) + (dir === undefined ? 1 : dir ? 1 : -1); if (v > 5) v = dir === undefined || tap ? 0 : 5; if (v < 0) v = 0; Save.d[k] = v / 5; Snd.vols(Save.d.vm, Save.d.vs); Save.put(); Snd.fx('ok'); };
+    if (it === 'Music') return step('vm'); if (it === 'Sound') return step('vs'); if (dir !== undefined && !tap) return;
+    if (it === 'Resume') { this.st = 'play'; Snd.fx('open'); } else if (it === 'Back to the last lamp') { this.st = 'play'; this.sim.die('self'); } else if (it === 'Leave for the clock') { this.sel = Math.min(12, this.lvl); this.toHub(); }
+    else if (it === 'Full screen') { try { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => { }); } catch (e) { } }
+  },
+  tickPause(m) { Snd.flow(0); const n = this.items().length; if (m === 'u') { this.menuSel = (this.menuSel + n - 1) % n; Snd.fx('move'); } if (m === 'd') { this.menuSel = (this.menuSel + 1) % n; Snd.fx('move'); } if (m === 'l') this.pick(0); if (m === 'r') this.pick(1); if (m === 'ok') this.pick(); if (m === 'esc') { this.st = 'play'; } },
+
+  /* ── the clock that keeps your progress ── */
+  makeHub() {
+    const b = new Uint8Array(W * H), bc = ramp('bc'), bs = ramp('bs'), mo = ramp('mo'), { x: X, y: Y, r: R } = HUB;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const row = Math.floor(y / 9), bx = x + (row & 1) * 10, hb = hash(Math.floor(bx / 20), row, 5), fx = bx % 20, fy = y % 9; let k = 1 + (hb > .74 ? 1 : 0); if (fy === 0 && fx) k++; if (fx === 0 || fy === 8) k = 0; b[y * W + x] = bc[k]; }
+    for (let y = -R - 9; y <= R + 9; y++) for (let x = -R - 9; x <= R + 9; x++) {
+      const d = Math.hypot(x, y), i = (Y + y) * W + X + x; if (d > R + 9 || X + x < 0 || X + x >= W || Y + y < 0 || Y + y >= H) continue; const l = (-x - y) / (d + 1); let c;
+      if (d > R + 8 || (d > R && d < R + 1)) c = C.ink0; else if (d >= R + 1) { const e = d > R + 7 ? 1 : d < R + 2 ? -1 : 0; c = bs[clamp(Math.round(2 + l * 1.1 * (d > R + 4 ? 1 : -1) + e * .5), 1, 4)]; }
+      else { const n = vnoise((x + y * .6) / 19 + 40, 3) + vnoise((y - x * .3) / 11 + 40, 9) * .5; c = mo[d > R - 3 ? 1 : d > R - 5 ? 2 : clamp(Math.round(3.25 + (n - .75) * .9 - (d / R) * .5 + (dith(X + x, Y + y) - .5) * .8), 2, 4)]; if (Math.abs(d - (R - 22)) < .6 || Math.abs(d - (R - 7)) < .5) c = mo[1]; if (Math.abs(d - 30) < .6) c = mo[1]; }
+      b[i] = c;
+    }
+    for (const [a0, len] of [[.7, 40], [3.9, 30], [5.2, 24]]) { let x = X + Math.cos(a0) * (R - 2), y = Y + Math.sin(a0) * (R - 2), a = a0 + Math.PI; for (let i = 0; i < len; i++) { b[(y | 0) * W + (x | 0)] = mo[1]; a += (hash(i, a0 * 9 | 0, 2) - .5) * .9; x += Math.cos(a); y += Math.sin(a); } }
+    this.hub = b; this.hubGears = [[318, 26, 34], [372, 74, 22], [300, 206, 28], [18, 12, 24], [10, 206, 30]].map(([x, y, r], i) => ({ x, y, r, d: i & 1 ? 1 : -1 }));
+  },
+  tickHub(m) {
+    const p = this.pend; Snd.flow(this.t % 100000 > 24 ? 1 : 0); this.hubT = (this.hubT || 0) + DT;
+    if (p) {
+      const nu = []; for (let i = 0; i < 5; i++) if (p.now & (1 << i) && !(p.old & (1 << i))) nu.push(i); this.nu = nu; const k = Math.floor((this.t - 30) / 12); if (k >= 0 && k < nu.length && (this.t - 30) % 12 === 0) Snd.fx('minute', k); const end = 40 + nu.length * 12; if (this.t === end) Snd.fx('bell'); if (this.t > end && this.t < end + 46) this.sel = p.next; if (this.t > end + 46 || (m === 'ok' && this.t > 20)) { this.sel = p.next; this.pend = null; if (m === 'ok') return; }
+    } else {
+      if (m === 'r' || m === 'd') { if (this.sel < Save.d.un) { this.sel++; Snd.fx('move'); } else Snd.fx('no'); } if (m === 'l' || m === 'u') { if (this.sel > 1) { this.sel--; Snd.fx('move'); } else Snd.fx('no'); }
+      if (m === 'ok' && !this.go) { this.go = 1; this.iris = { r: 260, v: -1 }; Snd.fx('win'); } if (m === 'esc' && !this.go) { this.toTitle(); return; }
+      if (this.go && ++this.go > 40) { this.go = 0; this.play(this.sel); return; }
+    }
+    const df = this.sel - this.hand; this.hv = (this.hv || 0) * .8 + df * .06; this.hand += this.hv; this.tickIris();
+  },
+  drawHub() {
+    const { x: X, y: Y, r: R } = HUB, a = this.hand / 12 * TAU - Math.PI / 2, lx = X + Math.cos(a) * 66, ly = Y + Math.sin(a) * 66, d = Save.d, p = this.pend;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const q = Math.hypot(x - lx, y - ly), e = Math.max(Math.abs(x - W / 2) / (W / 2), Math.abs(y - H / 2) / (H / 2)); let v = 0; if (q < 74) v = 4 + clamp(((1 - q / 74) * 5.6 + (dith(x, y) - .5) * .9) | 0, 0, 4); li[y * W + x] = v || clamp(Math.round(1.3 - clamp(e - .7, 0, .3) * 3 + dith(x, y) - .5), 0, 2); }
+    fb.set(this.hub); for (const g of this.hubGears) gear(g.x, g.y, g.r, Math.round(g.r * .55), g.d * this.hand * 20 / g.r + g.d * this.hubT * 3 / g.r, [C.bc0, C.bc1, C.bc2, C.bc3, C.bc4]);
+    { const { x: X, y: Y, r: R } = HUB; for (let y = Math.max(0, Y - R - 9); y < Math.min(H, Y + R + 10); y++) for (let x = Math.max(0, X - R - 9); x <= X + R + 9; x++) if (Math.hypot(x - X, y - Y) <= R + 9) fb[y * W + x] = this.hub[y * W + x]; }
+    for (let k = 1; k <= 12; k++) {
+      const th = k / 12 * TAU - Math.PI / 2, nx = X + Math.cos(th) * (R - 14), ny = Y + Math.sin(th) * (R - 14), open = k <= d.un; roman(k, nx + .5, ny + .5, k === this.sel ? C.sc1 : open ? C.ink0 : C.mo2);
+      let g = d.got[k - 1]; if (p && p.n === k) { const nu = this.nu || []; g = p.old; nu.forEach((j, q) => { if (this.t > 30 + q * 12) g |= 1 << j; }); }
+      for (let j = 0; j < 5; j++) { const t2 = ((k - 1) * 5 + j + .5) / 60 * TAU - Math.PI / 2, on = g >> j & 1, r0 = R - 4, tx = X + Math.cos(t2) * r0, ty = Y + Math.sin(t2) * r0; if (on) { for (let q = -1; q <= 1; q++) for (let w = -1; w <= 1; w++) if (Math.abs(q) + Math.abs(w) < 2) px(Math.round(tx) + q, Math.round(ty) + w, q || w ? C.fl2 : C.fl0); } else px(Math.round(tx), Math.round(ty), open ? C.mo0 : C.mo2); }
+    }
+    const hand = (an, len, w, c0, c1, c2) => { const cx = Math.cos(an), sy = Math.sin(an); for (let s = -12; s <= len; s += .5) { const q = s / len; let ww = s < 0 ? w * .8 : q > .62 && q < .86 ? w + 3.2 * Math.sin((q - .62) / .24 * Math.PI) : q >= .86 ? w * (1 - (q - .86) / .14) : w; for (let k = -ww - 1; k <= ww + 1; k += .5) px(Math.round(X + cx * s - sy * k), Math.round(Y + sy * s + cx * k), Math.abs(k) > ww ? C.ink0 : k < 0 ? c0 : k < ww * .5 ? c1 : c2); } };
+    const mt = this.total() / 60 * TAU - Math.PI / 2; hand(mt, 82, .7, C.ct2, C.ct1, C.ct0); hand(a, 60, 1.8, C.bs4, C.bs3, C.bs2); disc(X, Y, 6, C.ink0); disc(X, Y, 5, C.bs2); disc(X - 1, Y - 1, 3, C.bs3); disc(X - 1, Y - 1, 1, C.bs4);
+    /* the hour you are pointing at */
+    const n = this.sel, L = LEVELS[n - 1], x0 = 302; for (let y = 44; y < 172; y++) for (let x = 232; x < 373; x++) { const i = y * W + x; if (dith(x, y) < .72 || (x > 238 && x < 367 && y > 50 && y < 166)) { fb[i] = C.ui4; } }
+    roman(n, x0, 70, C.ui1, 3, C.ink0); text(L.name, x0, 94, C.ui0, .5, C.ink0); for (let j = 0; j < 5; j++) this.pip5(x0 - 24 + j * 12, 114, d.got[n - 1] >> j & 1);
+    const best = d.best[n - 1]; text(d.done[n - 1] ? 'Best ' + this.clock(best) : 'Not yet struck', x0, 127, C.ui1, .5); const w = richW('{act} to enter'); richText('{act} to enter', x0, 147, 1, .5);
+    text(this.total() + ' of 60 minutes found', x0, 184, C.ui1, .5, C.ink0);
+  },
+  clock(f) { const s = f / 60, m = Math.floor(s / 60); return m + ':' + String((s % 60).toFixed(1)).padStart(4, '0'); },
+  pip5(x, y, on, k = 0) { const r = 3 + (k > 0 ? 1 : 0); for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) { const d = Math.hypot(i, j); if (d < r + .4) px(x + i, y + j, on ? (d > r - .7 ? C.fl2 : d > r - 1.7 ? C.fl1 : C.ui4) : d > r - .7 ? C.ui2 : C.ui4); } if (on) { px(x, y, C.fl0); px(x, y - 1, C.fl0); px(x + 1, y, C.fl0); } },
+
+  render() {
+    const s = this.st;
+    if (s === 'hub') { this.drawHub(); }
+    else { this.view.draw(s === 'end' ? { quiet: 1 } : s === 'title' ? { quiet: 1 } : this.sim.p.won ? { door: clamp(this.sim.p.won * 3, 0, 70) } : {}); if (s === 'title') this.drawTitle(); else if (s === 'end') this.drawEnd(); else this.drawHud(); if (s === 'pause') this.drawPause(); }
+    if (this.iris && s !== 'title') { let x = W / 2, y = H / 2; if (s === 'hub') { x = HUB.x; y = HUB.y; } else { x = this.sim.p.x + 4 - this.view.cx; y = this.sim.p.y + 6 - this.view.cy; } this.drawIris(x, y, this.iris.r); }
+    present(this.out); this.lx.putImageData(this.img, 0, 0); this.cx2.imageSmoothingEnabled = false; this.cx2.drawImage(this.low, 0, 0, this.cv.width, this.cv.height);
+  },
+  drawIris(cx, cy, r) { const r2 = r * r; for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const d = (x - cx) ** 2 + (y - cy) ** 2; if (d > r2) { const i = y * W + x; fb[i] = C.sh0; li[i] = 1; } } if (r > 6) for (let k = 0; k < 60; k++) { const a = k / 60 * TAU + r * .01, n = k % 5 ? 1 : 4; for (let j = 0; j < n; j++) px(cx + Math.cos(a) * (r + 2 + j), cy + Math.sin(a) * (r + 2 + j), n > 1 ? C.fl1 : C.fl2); } },
+  drawHud() {
+    const s = this.sim, L = s.L, v = this.view; if (L.dawn) return; const old = v.old | s.got; const x = 12; roman(this.lvl, x + romanW(this.lvl) / 2 - 3, 13, C.ui0, 1, C.ink0);
+    for (let j = 0; j < 5; j++) this.pip5(x + romanW(this.lvl) + 10 + j * 10, 13, old >> j & 1, v.hud[j]);
+    if (this.stall > 2700 && this.stall < 3060 && this.st === 'play') richText(Input.dev === 'key' ? '{redo} goes back to the last lamp.' : 'Pause to go back to the last lamp.', W / 2, H - 18, 1);
+    if (Input.dev === 'touch') { rect(W - 18, 8, 3, 10, C.ui1); rect(W - 12, 8, 3, 10, C.ui1); }
+    if (this.card && this.card < 190 && this.st === 'play') { const k = this.card, a = k < 24 ? k / 24 : k > 160 ? (190 - k) / 30 : 1, y = 174 + Math.round((1 - a) * (1 - a) * 46), g = GIFTS[this.lvl]; if (a > 0) { for (let yy = y - 14; yy < H; yy++) for (let xx = 0; xx < W; xx++) { if (yy < 0) continue; const i = yy * W + xx, e = clamp((yy - y + 14) / 12, 0, 1); if (dith(xx, yy) < e * .8) { fb[i] = C.ui4; } } roman(this.lvl, W / 2, y + 4, C.ui1, 2, C.ink0); text(L.name, W / 2, y + 19, C.ui0, .5, C.ink0, 0, 2); if (g && k > 20) { for (let i = 0; i < g.length; i++) text(g[i], W / 2, 26 + i * 12, C.fl1, .5, C.ink0); } } }
+  },
+  drawTitle() {
+    const k = this.leave ? 1 - this.leave / 34 : clamp(this.t / 40, 0, 1), x = Math.round((W - LOGO.w) / 2), y = 14 - Math.round((1 - k) * (1 - k) * 90), t = this.t; if (k <= 0) return;
+    for (let yy = 0; yy < 112; yy++) for (let xx = 0; xx < W; xx++) if (dith(xx, yy) < clamp(1 - Math.hypot((xx - W / 2) / 190, (yy - 46) / 66), 0, .82) * k * 1.5) { const i = yy * W + xx; fb[i] = C.ui4; }
+    blit(LOGO.s, x, y, 0, LK.g4);
+    /* candle flame and stopped dial */
+    const fx = x + LOGO.ix + 4, fy = y + LOGO.y0 - 3, w = Math.sin(t * .17) * 1.2 + Math.sin(t * .07); for (let j = 0; j < 13; j++) { const ww = Math.sin(Math.pow(j / 13, .7) * Math.PI) * 3.4; for (let i = -4; i <= 4; i++) if (Math.abs(i) <= ww) px(fx + i + Math.round(w * j / 13), fy - j, Math.abs(i) > ww - 1 ? C.fl2 : j < 3 ? C.vi1 : j < 8 ? C.fl0 : C.fl1); }
+    const ox = x + LOGO.ox, oy = y + LOGO.oy; for (let j = -16; j <= 16; j++) for (let i = -16; i <= 16; i++) { const d = Math.hypot(i, j); if (d < 16.6) pxl(ox + i, oy + j, d > 15.6 ? C.ink0 : d > 11.6 ? C['bs' + clamp(Math.round(2.5 - (i + j) / 14), 1, 4)] : d > 10.7 ? C.ink0 : C.mo4, LK.g4); } for (let i = 0; i < 12; i++) { const a = i / 12 * TAU, n = i % 3 ? 1 : 2; for (let q = 0; q < n; q++) pxl(ox + Math.round(Math.cos(a) * (9 - q)), oy + Math.round(Math.sin(a) * (9 - q)), C.ink1, LK.g4); }
+    const ha = this.leave ? this.leave * .18 : 0; for (let q = 0; q < 8; q++) pxl(ox + Math.round(Math.sin(ha) * q), oy - Math.round(Math.cos(ha) * q), C.ink0, LK.g4); for (let q = 0; q < 5; q++) { pxl(ox + Math.round(Math.sin(ha / 12) * q), oy - Math.round(Math.cos(ha / 12) * q), C.sc1, LK.g4); } pxl(ox, oy, C.bs3, LK.g4);
+    if (k === 1 && !this.leave) { text('Time only moves where your lantern shines.', W / 2, 78, C.ui0, .5, C.ink0); if (t % 64 < 46) richText(Input.dev === 'touch' ? 'Tap to begin' : '{act} to begin', W / 2, 96, 1); }
+  },
+  drawPause() {
+    for (let i = 0; i < li.length; i++) if (li[i] !== 1) li[i] = li[i] >= 4 ? 4 : 0; else li[i] = 0; const it = this.items(); for (let y = 52; y < 84 + it.length * 16; y++) for (let x = 92; x < 292; x++) { const e = Math.min(x - 92, 291 - x, y - 52, 83 + it.length * 16 - y); if (e > 7 || dith(x, y) < e / 8) { fb[y * W + x] = C.ui4; } }
+    text('Stopped', W / 2, 61, C.ui1, .5, 0, 0, 2); it.forEach((q, i) => { const y = 80 + i * 16, on = i === this.menuSel, lv = q === 'Music' ? Save.d.vm : q === 'Sound' ? Save.d.vs : null; if (on) { const x = lv !== null ? 136 : W / 2 - textW(q) / 2 - 12, f = Math.sin(this.t * .3) > 0 ? 1 : 0; for (let j = 0; j < 7; j++) for (let k = -2; k <= 2; k++) if (Math.abs(k) <= Math.sin(j / 7 * Math.PI) * 2.4) px(x + k, y + 7 - j - f * (j > 4 ? 1 : 0), Math.abs(k) > 1 ? C.fl2 : j > 4 ? C.fl1 : C.fl0); } if (lv === null) text(q, W / 2, y, on ? C.ui0 : C.ui1, .5); else { text(q, 148, y, on ? C.ui0 : C.ui1); for (let k = 0; k < 5; k++) this.pip5(202 + k * 10, y + 3, k < Math.round(lv * 5)); } });
+  },
+  drawEnd() {
+    const k = clamp(this.t / 60, 0, 1), n = this.total(); for (let y = 40; y < 178; y++) for (let x = 60; x < 324; x++) { const e = Math.min(x - 60, 323 - x, y - 40, 177 - y); if (dith(x, y) < clamp(e / 14, 0, 1) * k) fb[y * W + x] = C.ui4; } if (k < 1) return;
+    blit(LOGO.s, (W - LOGO.w) / 2, 34, 0, LK.g4); const ox = (W - LOGO.w) / 2 + LOGO.ox, oy = 34 + LOGO.oy; for (let j = -15; j <= 15; j++) for (let i = -15; i <= 15; i++) { const d = Math.hypot(i, j); if (d < 15.6) pxl(ox + i, oy + j, d > 11.6 ? C.bs3 : C.mo4, LK.g4); } const a = this.t * .03; for (let q = 0; q < 9; q++) px(ox + Math.round(Math.sin(a) * q), oy - Math.round(Math.cos(a) * q), C.ink0); for (let q = 0; q < 6; q++) px(ox + Math.round(Math.sin(a / 12) * q), oy - Math.round(Math.cos(a / 12) * q), C.sc1); for (let j = 0; j < 12; j++) for (let i = -3; i <= 3; i++) if (Math.abs(i) <= Math.sin(j / 12 * Math.PI) * 3) px((W - LOGO.w) / 2 + LOGO.ix + 4 + i, 34 + LOGO.y0 - 3 - j, j < 7 ? C.fl0 : C.fl1);
+    text('The hour is struck.', W / 2, 98, C.ui0, .5); text(n + ' of 60 minutes returned', W / 2, 116, C.ui1, .5); text(this.clock(Save.d.frames) + ' by lantern light', W / 2, 129, C.ui1, .5); text('Snuffed out ' + Save.d.deaths + (Save.d.deaths === 1 ? ' time' : ' times'), W / 2, 142, C.ui1, .5); if (this.t > 120 && this.t % 64 < 46) richText('{act} for the clock', W / 2, 160, 1);
+  },
+};
+const HUB = { x: 112, y: 108, r: 92 };
+
+Game.start();
+</script>
+</body>
+</html>

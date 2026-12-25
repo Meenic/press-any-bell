@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Quillan Bay, 2007</title>
+<meta name="description" content="A playable miniature internet set in December 2007: a retro desktop with a working browser, search engine, instant messenger and about twenty linked fictional websites, forums and personal blogs. The player browses, reads page source, checks an old web archive and solves a hidden puzzle about a missing lighthouse lens. Looks like the glossy, tiled, blinking web of the 2000s. Also known as an alternate reality game, web nostalgia game, or found-website mystery.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&family=Comic+Neue:wght@400;700&family=Old+Standard+TT:wght@400;700&family=Righteous&family=Silkscreen&family=UnifrakturCook:wght@700&family=VT323&family=Varela+Round&display=swap">
+<style>
+/* Shell: one fixed 2007 palette in both viewer themes. Teal gloss, silver, tangerine. */
+:root{color-scheme:light;--teal:#0d6a74;--deep:#08343c;--tang:#ff8a1f;--sil:#e4e8ea;--ln:#9aa7ab;--ui:Tahoma,Verdana,"DejaVu Sans",Geneva,sans-serif}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:#0b3b47;color:#111;font:15px/1.5 var(--ui);overflow:hidden}
+button,input,select,textarea{font:inherit;color:inherit}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+<link rel="stylesheet" href="shell.css">
+<link rel="stylesheet" href="sites.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" id="defs"></svg>
+<div id="desk">
+  <div id="wall" aria-hidden="true"></div>
+  <nav id="icons" aria-label="Desktop"></nav>
+
+  <section id="browser" class="win" aria-label="Netpilot web browser">
+    <header class="tb"><b id="ttl">Netpilot</b><span class="tbb"><button data-w="min" aria-label="Minimise browser">_</button><button data-w="max" aria-label="Maximise browser">□</button></span></header>
+    <div id="bar">
+      <button id="back" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M14 4 6 12l8 8v-5h5V9h-5z"/></svg></button>
+      <button id="fwd" aria-label="Forward"><svg viewBox="0 0 24 24"><path d="m10 4 8 8-8 8v-5H5V9h5z"/></svg></button>
+      <button id="home" aria-label="Home page"><svg viewBox="0 0 24 24"><path d="M12 3 2 12h3v8h5v-6h4v6h5v-8h3z"/></svg></button>
+      <form id="addr"><input id="url" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Address"><button id="gobtn">Go</button></form>
+      <button id="menu" aria-haspopup="true" aria-expanded="false">View</button>
+    </div>
+    <div id="load"><i></i></div>
+    <main id="view" tabindex="-1"><p style="padding:20px">Dialling up the web of 2007…</p></main>
+    <footer id="stat"><span id="msg">Done</span><span id="sites"></span></footer>
+    <div id="drop" hidden></div>
+  </section>
+
+  <section id="im" class="win side" aria-label="Chirp Messenger" hidden>
+    <header class="tb"><b>Chirp Messenger</b><span class="tbb"><button data-x="im" aria-label="Close messenger">×</button></span></header>
+    <div id="bud"></div>
+    <div id="log" aria-live="polite"></div>
+    <div id="say"></div>
+  </section>
+
+  <section id="pad" class="win side" aria-label="Notes" hidden>
+    <header class="tb"><b>Notes</b><span class="tbb"><button data-x="pad" aria-label="Close notes">×</button></span></header>
+    <div class="padin">
+      <h2>What you know</h2><ul id="know"></ul>
+      <h2><label for="mynotes">Your scribbles</label></h2>
+      <textarea id="mynotes" spellcheck="false" placeholder="Times, names, words…"></textarea>
+    </div>
+  </section>
+
+  <section id="srcw" class="win side" aria-label="Page source" hidden>
+    <header class="tb"><b id="srct">Source</b><span class="tbb"><button data-x="srcw" aria-label="Close source">×</button></span></header>
+    <pre id="srcp" tabindex="0"></pre>
+  </section>
+
+  <div id="toast" role="status"></div>
+  <div id="over" hidden></div>
+
+  <footer id="task">
+    <button id="begin" aria-haspopup="true" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#fff"/><path d="M12 3a9 9 0 0 1 9 9h-9z" fill="#ff8a1f"/><path d="M12 21a9 9 0 0 1-9-9h9z" fill="#0d6a74"/></svg>Begin</button>
+    <button id="tbr" class="tk">Web</button>
+    <button id="tim" class="tk">Chirp<i id="unread" hidden></i></button>
+    <button id="tpad" class="tk">Notes</button>
+    <span id="clock"></span>
+    <div id="bmenu" hidden></div>
+  </footer>
+</div>
+<script src="art.js"></script>
+<script src="engine.js"></script>
+<script src="web1.js"></script>
+<script src="web2.js"></script>
+<script src="web3.js"></script>
+<script src="boot.js"></script>
+</body>
+</html>

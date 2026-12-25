@@ -1,0 +1,104 @@
+[
+  {
+    "id": "wicktock",
+    "name": "Wicktock",
+    "flat": 4,
+    "line": "Time only moves where your lantern shines.",
+    "about": "A puzzle platformer about a lamplighter in a town where time has stopped. Open the lantern and rain falls, lifts run and moths wake. Shut it and everything hangs still, so you can walk on water and climb falling weights. Twelve hours to cross, sixty lost minutes to find.",
+    "keys": [["Arrows", "move"], ["Space", "jump"], ["X", "open or shut the lantern"], ["C", "throw it, from hour V"], ["V", "turn the flame, from hour IX"], ["R", "back to the last lamp"], ["Esc", "pause"]],
+    "plays": "Keyboard, gamepad or touch",
+    "tone": "#111a38",
+    "cover": "covers/wicktock.jpg",
+    "clip": "covers/wicktock.mp4",
+    "src": "games/wicktock/index.html",
+    "asks": [
+      { "q": "How far did you get before you stopped?", "a": ["Hours I to IV", "Hours V to VIII", "Hours IX to XII", "I saw the morning"] },
+      { "q": "When the flame turned violet, was it clear what it did?", "a": ["Straight away", "After a few tries", "Not really", "Haven't got there"] }
+    ]
+  },
+  {
+    "id": "small-hours",
+    "name": "Small Hours",
+    "flat": 3,
+    "line": "One room. It is three in the morning.",
+    "about": "You wake in an attic room that keeps changing around you: its size, its hour, its water, its gravity. The way out goes in. Twelve small things are hidden along the way, and someone stitches hints into the sampler on the wall.",
+    "keys": [["Arrows", "walk"], ["Space", "hop"], ["E", "touch things"], ["H", "ask for a hint"], ["Esc", "menu"]],
+    "plays": "Keyboard or touch",
+    "tone": "#17303a",
+    "cover": "covers/small-hours.jpg",
+    "clip": "covers/small-hours.mp4",
+    "src": "games/small-hours/index.html",
+    "asks": [
+      { "q": "How many hints did you ask for?", "a": ["None", "One to three", "More than three", "Didn't know I could"] },
+      { "q": "Did you find the way out?", "a": ["Yes", "Close, I think", "I got stuck early"] }
+    ]
+  },
+  {
+    "id": "quillan-bay",
+    "name": "Quillan Bay, 2007",
+    "flat": 2,
+    "line": "A small internet, stopped in December 2007.",
+    "about": "A working desktop with a browser, a search engine, a messenger and about twenty linked websites, forums and blogs, every one of them made up. Somebody's tide tables are wrong on purpose. Read the pages, check the old archive, look at the source, and work out what happened to a lighthouse lens.",
+    "keys": [["Click or tap", "follow links, open windows"], ["Type", "addresses and searches"], ["Chirp", "ask benj4mn when you are stuck"]],
+    "plays": "Mouse and keyboard, or touch",
+    "tone": "#0b4a54",
+    "cover": "covers/quillan-bay.jpg",
+    "clip": "covers/quillan-bay.mp4",
+    "src": "games/quillan-bay/index.html",
+    "asks": [
+      { "q": "Where did the trail go cold?", "a": ["It didn't", "Near the start", "Near the end", "Still looking"] },
+      { "q": "Did it feel like the web you remember?", "a": ["Exactly", "Close enough", "No", "I wasn't online then"] }
+    ]
+  },
+  {
+    "id": "domino-sandbox",
+    "name": "Domino sandbox",
+    "flat": 1,
+    "line": "Draw a line, get a run of dominoes, knock it down.",
+    "about": "Draw a path on the table and dominoes stand up along it. Cross your own path and they build stairs and a bridge. Touch another path and the run branches. Then tip one over, slow it down, and let the camera ride the wave.",
+    "keys": [["Drag", "lay a path"], ["Tap a domino", "tip it over"], ["Space", "topple, or stand up again"], ["D T E V", "draw, tip, erase, look"], ["S", "slow motion"], ["R", "ride along"]],
+    "plays": "Mouse, keyboard or touch",
+    "tone": "#7a4a00",
+    "cover": "covers/domino-sandbox.jpg",
+    "clip": "covers/domino-sandbox.mp4",
+    "src": "games/domino-sandbox/index.html",
+    "asks": [
+      { "q": "What did you do most?", "a": ["Drew my own runs", "Used the layouts", "Watched in slow motion"] },
+      { "q": "Would you want to save a run and send it to someone?", "a": ["Yes", "Maybe", "No need"] }
+    ]
+  },
+  {
+    "id": "secondhand-legends",
+    "name": "Secondhand Legends",
+    "place": "shop",
+    "line": "Keep a shop at the edge of a dangerous valley.",
+    "about": "Sell, appraise, haggle and mend while adventurers go out, come back changed, or don't. Every item keeps its own history, and everyone you sell to is somebody. A four-week story, with rent due on day seven.",
+    "keys": [["A and D", "walk, or click where to go"], ["E", "use what is in front of you"], ["L", "open the ledger"], ["Mouse or touch", "everything else"]],
+    "plays": "Mouse and keyboard, or touch. English and Turkish",
+    "tone": "#3a1f2e",
+    "cover": "covers/secondhand-legends.jpg",
+    "clip": "covers/secondhand-legends.mp4",
+    "src": "games/secondhand-legends/index.html",
+    "asks": [
+      { "q": "Which day did you stop on?", "a": ["Day 1", "Days 2 to 7", "After the first rent", "I finished it"] },
+      { "q": "Was it clear how to open the shop on the first morning?", "a": ["Yes", "Took a while", "No"] }
+    ]
+  },
+  {
+    "id": "kandil",
+    "name": "Kandil",
+    "place": "basement",
+    "line": "Dig for colour. Get home before the oil runs out.",
+    "about": "Guide Elif and her oil lantern under a valley of rock chimneys. Break stone for coloured gems, climb home before the lamp goes dark, and weave what you found into a kilim that makes the next trip down go further.",
+    "keys": [["Arrows", "move, and push into rock to dig"], ["Space", "jump"], ["Hold Up at a wall", "climb"], ["X", "flare"], ["C", "powder keg"], ["R", "rope home"], ["E", "use"]],
+    "plays": "Keyboard, gamepad or touch. English and Turkish",
+    "tone": "#1b1026",
+    "cover": "covers/kandil.jpg",
+    "clip": "covers/kandil.mp4",
+    "src": "games/kandil/index.html",
+    "asks": [
+      { "q": "How often did the oil run out on you?", "a": ["Never", "Once or twice", "Most trips"] },
+      { "q": "Did the first trip down explain itself?", "a": ["Yes", "Mostly", "No"] }
+    ]
+  }
+]

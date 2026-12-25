@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Small Hours</title>
+<meta name="description" content="Small Hours is a pixel art puzzle adventure game set entirely inside one room, seen from one fixed camera. The player walks, hops and touches things while the room changes size, time, water level and gravity around them. It looks like a lamplit attic bedroom in winter with teal wallpaper, a dollhouse, a tall clock and a cat. Also called a one-room game, an escape room game or a point and discover platformer.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root { color-scheme: dark; --ink: #0a0911; --night: #151320; --cream: #f2e6c4; }
+* { box-sizing: border-box; min-width: 0; -webkit-tap-highlight-color: transparent; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--ink); color: var(--cream); display: flex; flex-direction: column; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; font: 16px/1.5 Georgia, serif; }
+#stage { flex: 1 1 auto; display: grid; place-items: center; min-height: 0; background: radial-gradient(ellipse at 50% 45%, var(--night), var(--ink) 70%); }
+#view { display: block; outline: none; image-rendering: auto; background: #000; }
+#pads { display: none; flex: none; padding: 8px 12px 14px; justify-content: space-between; align-items: end; gap: 10px; }
+.touch #pads { display: flex; }
+#pads div { display: grid; gap: 6px; }
+#pads .dir { grid-template: "u u" 50px "l r" 64px "d d" 50px / 64px 64px; justify-items: center; }
+#pads .do { grid-template: "h m" 44px "t j" 76px / 76px 76px; justify-items: center; align-items: center; }
+#pads button { appearance: none; border: 0; background: none; padding: 0; width: 100%; height: 100%; display: grid; place-items: center; touch-action: none; }
+#pads button canvas { height: 100%; aspect-ratio: 1; image-rendering: pixelated; opacity: .82; }
+#pads button.on canvas { opacity: 1; transform: translateY(2px); }
+#pads button span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+#b-u { grid-area: u; } #b-l { grid-area: l; } #b-r { grid-area: r; } #b-d { grid-area: d; } #b-hint { grid-area: h; } #b-menu { grid-area: m; } #b-act { grid-area: t; } #b-jump { grid-area: j; }
+#cap { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
+.small #cap { position: static; width: auto; height: auto; min-height: 5.4em; clip-path: none; flex: none; padding: 0 24px 12px; max-width: 34em; margin: 0 auto; text-align: center; font-size: 17px; line-height: 1.45; }
+.small #stage { place-items: end center; padding-bottom: 14px; }
+.small:not(.touch) { justify-content: center; }
+@media (orientation: landscape) {
+  .touch #pads { position: fixed; inset: auto 0 0 0; pointer-events: none; background: none; }
+  .touch #pads button { pointer-events: auto; }
+  .touch #pads button canvas { opacity: .5; }
+}
+</style>
+</head>
+<body>
+<main id="stage"><canvas id="view" width="960" height="540" tabindex="0" role="application" aria-label="Small Hours, a game played inside one room. Arrow keys to walk, space to hop, E to touch things, H for a hint, Escape for the menu."></canvas></main>
+<p id="cap" role="status" aria-live="polite"></p>
+<div id="pads">
+  <div class="dir"><button id="b-u"><span>Up</span></button><button id="b-l"><span>Left</span></button><button id="b-r"><span>Right</span></button><button id="b-d"><span>Down</span></button></div>
+  <div class="do"><button id="b-hint"><span>Hint</span></button><button id="b-menu"><span>Menu</span></button><button id="b-act"><span>Touch</span></button><button id="b-jump"><span>Hop</span></button></div>
+</div>
+<script src="js/core.js"></script>
+<script src="js/art_room.js"></script>
+<script src="js/art_life.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/story.js"></script>
+<script src="js/world.js"></script>
+<script src="js/things.js"></script>
+<script src="js/actors.js"></script>
+<script src="js/render.js"></script>
+<script src="js/finale.js"></script>
+<script src="js/main.js"></script>
+<script>boot();</script>
+</body>
+</html>

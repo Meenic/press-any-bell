@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Press Any Bell</title>
+<meta name="description" content="Small browser games, one to a flat. Press a bell to play, then slip a note under the door.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Dela+Gothic+One&family=Figtree:wght@500;600;700;800&display=swap">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<svg width="0" height="0" class="off" aria-hidden="true">
+  <defs>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M14.5 5 7.500 12l7 7"/></symbol>
+    <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></symbol>
+    <symbol id="i-again" viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.200-5.100M19 4v4.500h-4.500"/></symbol>
+    <symbol id="i-note" viewBox="0 0 24 24"><path d="M5 4h14v11l-5 5H5zM14 20v-5h5M8.500 8.500h7M8.500 12h4"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 10v4h3l5 4V6l-5 4zM16 9a4 4 0 0 1 0 6M18.500 6.500a8 8 0 0 1 0 11"/></symbol>
+    <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 10v4h3l5 4V6l-5 4zM16.500 10l4 4M20.500 10l-4 4"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V6M6 11.500 12 5.500l6 6"/></symbol>
+  </defs>
+</svg>
+
+<!-- ───────── the street: the whole building, cut open ───────── -->
+<main id="street">
+  <div class="site">
+    <header class="sign">
+      <h1><span>Press Any</span> <span class="w2">Bell<button id="anybell" type="button" aria-label="Ring a flat for me" title="Ring one for me"><i></i></button></span></h1>
+      <div class="struts" aria-hidden="true"></div>
+    </header>
+
+    <aside class="plate" aria-label="Doorbells">
+      <p class="hello">Small browser games, one to a flat. Press a bell to play, then slip a note under the door.</p>
+      <div class="grille" aria-hidden="true"></div>
+      <nav id="bells" aria-label="Games"></nav>
+      <div class="platefoot"><a href="#noticeboard">Noticeboard</a><button id="hush" type="button" aria-pressed="false"><svg><use href="#i-sound"/></svg><span>Buzzer on</span></button></div>
+    </aside>
+
+    <section class="tower" aria-label="The building">
+      <svg class="rooftop" viewBox="0 0 900 96" preserveAspectRatio="xMidYMax meet" aria-hidden="true">
+        <!-- solar water heater, a dish, and rebar left out for the next floor -->
+        <g fill="none" stroke="var(--rust)" stroke-width="3.500" stroke-linecap="round"><path d="M22 96V44m9 52V36m9 60V48M860 96V40m9 56V32m9 64V46M432 96V58m8 38V50m8 46V60"/></g>
+        <g><path d="M118 96 142 52h84l24 44z" fill="var(--steel2)"/><path d="M126 90 146 57h76l20 33z" fill="var(--glass)"/><path d="M165 57l-8 33M184 57v33M203 57l8 33M138 72h92" stroke="var(--steel)" stroke-width="2"/><rect x="134" y="34" width="100" height="24" rx="12" fill="var(--trim)"/><path d="M134 46a12 12 0 0 0 12 12h76a12 12 0 0 0 12-12z" fill="var(--trim2)"/></g>
+        <g><path d="M660 96V70" stroke="var(--steel2)" stroke-width="5"/><path d="M632 34c-6 22 14 46 42 42z" fill="var(--trim)"/><path d="M632 34c4 22 20 38 42 42-10-6-30-24-42-42z" fill="var(--trim2)"/><path d="m653 57 20-16" stroke="var(--steel2)" stroke-width="3"/><circle cx="674" cy="40" r="4" fill="var(--rust)"/></g>
+        <g id="pigeon"><path d="M560 96c-3-4-14-6-14-18 0-8 6-12 12-12 1-7 5-11 10-11 6 0 9 4 9 8l5 3-5 2c0 14-4 24-13 28z" fill="var(--steel)"/><path d="M550 74c10-2 18 4 18 14-10 2-20-4-18-14z" fill="var(--steel2)"/><circle cx="570" cy="62" r="1.800" fill="var(--ink)"/></g>
+        <g transform="translate(-34 0)"><path d="M560 96c-3-4-14-6-14-18 0-8 6-12 12-12 1-7 5-11 10-11 6 0 9 4 9 8l5 3-5 2c0 14-4 24-13 28z" fill="var(--steel2)"/><circle cx="570" cy="62" r="1.800" fill="var(--ink)"/></g>
+      </svg>
+      <div class="vacant">
+        <i class="col"></i>
+        <svg class="v1" viewBox="0 0 220 150" aria-hidden="true"><path d="M46 150 78 18M82 150l32-132" stroke="var(--rust)" stroke-width="7" stroke-linecap="round"/><path d="m53 122 36 0M59 96h36M66 70h36M72 44h36" stroke="var(--rust)" stroke-width="6"/><g fill="var(--wall2)"><path d="M124 134h28v16h-28zM154 134h28v16h-28zM184 134h28v16h-28zM139 116h28v16h-28zM169 116h28v16h-28zM154 98h28v16h-28z"/></g><path d="M154 98h28v5h-28zM139 116h28v5h-28zM169 116h28v5h-28zM124 134h28v5h-28zM154 134h28v5h-28zM184 134h28v5h-28z" fill="var(--wall)"/></svg>
+        <svg class="v2" viewBox="0 0 220 150" aria-hidden="true"><path d="M10 150c0-26 8-34 34-34s34 8 34 34z" fill="var(--trim)"/><path d="M52 118c18 2 26 12 26 32H62c0-14-2-24-10-32z" fill="var(--trim2)"/><path d="M30 118c2-8 26-8 28 0z" fill="var(--trim2)"/><path d="M100 104h52l-6 46h-40z" fill="var(--blue)"/><path d="M134 104h18l-6 46h-12z" fill="var(--blue2)"/><ellipse cx="126" cy="104" rx="26" ry="6" fill="#fff3df"/><path d="M100 104c6-34 46-34 52 0" fill="none" stroke="var(--steel2)" stroke-width="4"/><path d="M190 150 176 40" stroke="var(--rust)" stroke-width="7" stroke-linecap="round"/><path d="M160 44c0-10 30-14 32-4l2 10-32 5z" fill="var(--hot)"/></svg>
+        <div class="tolet"><b id="emptyno">Flat 5 is empty</b><p>The next game moves in here.</p><div><button id="wish" type="button" class="btn dark">Say what you'd like</button><a id="movelink" href="#move-in" class="btn hot" hidden>Move a game in</a></div></div>
+        <i class="col"></i>
+      </div>
+      <div id="floors"></div>
+      <div class="ground">
+        <div class="lobby">
+          <div class="board">
+            <h2>Noticeboard</h2>
+            <div id="pinned"></div>
+            <a class="more" href="#noticeboard">Read every note</a>
+          </div>
+          <div class="door" aria-hidden="true"><i></i><i></i></div>
+        </div>
+        <div id="shopfront"></div>
+      </div>
+    </section>
+  </div>
+  <div class="pavement" aria-hidden="true">
+    <svg class="lamp" viewBox="0 0 120 300"><path d="M56 300h20l-4-26h-12z" fill="var(--ink2)"/><rect x="62" y="64" width="8" height="214" fill="var(--ink2)"/><path d="M66 70c0-34 -34-34-34-14" fill="none" stroke="var(--ink2)" stroke-width="7"/><path d="M16 78 24 52h18l8 26z" fill="var(--ink2)"/><path d="M20 78h26c0 9-6 14-13 14s-13-5-13-14z" fill="var(--lamp)"/></svg>
+  </div>
+  <section class="under" aria-label="Below the street">
+    <svg class="strata" viewBox="0 0 1200 60" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0h1200v22c-90 18-160-6-260 8s-170 26-290 8-190 4-290 12S150 26 0 40z" fill="var(--soil1)"/></svg>
+    <div class="site"><div class="left"><svg viewBox="0 0 230 330" aria-hidden="true"><g transform="rotate(-24 120 120)"><path d="M104 20h34v14c0 8 26 26 26 62 0 44-30 66-38 92h-10c-8-26-38-48-38-92 0-36 26-54 26-62z" fill="#d9653f"/><path d="M126 20h12v14c0 8 26 26 26 62 0 44-30 66-38 92h-5c22-40 32-70 27-104-3-26-22-40-22-50z" fill="#a8432e"/><path d="M98 12h46v12H98zM84 82h74v7H79zM79 94h83v5H79z" fill="#f0a24a"/><path d="M100 34c-26 0-34 20-30 44M142 34c26 0 34 20 30 44" fill="none" stroke="#a8432e" stroke-width="9" stroke-linecap="round"/></g><g transform="rotate(8 120 270)"><path d="M58 250h112v44H58z" fill="#e6cfa9"/><path d="M58 280h112v14H58z" fill="#c39f87"/><path d="M50 238h128v14H50z" fill="#fff3df"/><path d="M76 252v42M98 252v42M120 252v42M142 252v42" stroke="#c39f87" stroke-width="5"/></g><g fill="#64303c"><ellipse cx="30" cy="190" rx="20" ry="13"/><ellipse cx="208" cy="222" rx="14" ry="10"/><ellipse cx="22" cy="318" rx="14" ry="9"/></g></svg></div><div id="basement"></div></div>
+    <footer class="site foot">
+      <p>Every game runs right here in your browser and keeps its saves on your own device.</p>
+      <p><a href="#noticeboard">Noticeboard</a><a href="#move-in" id="footmove">Move a game in</a><a href="https://github.com/Meenic/press-any-bell" target="_blank" rel="noopener">GitHub</a></p>
+    </footer>
+  </section>
+</main>
+
+<!-- ───────── inside a flat: one game ───────── -->
+<main id="flat" hidden>
+  <div class="bar">
+    <a class="tool" href="#" id="out"><svg><use href="#i-back"/></svg><span>Outside</span></a>
+    <b class="no" id="f-no"></b><h1 id="f-name"></h1>
+    <button class="tool" id="again" type="button" title="Start the page over"><svg><use href="#i-again"/></svg><span>Reload</span></button>
+    <button class="tool" id="full" type="button" title="Fill the screen"><svg><use href="#i-full"/></svg><span>Full screen</span></button>
+    <button class="btn hot" id="writenote" type="button"><svg><use href="#i-note"/></svg>Leave a note</button>
+  </div>
+  <div id="stage"><div id="screen"></div><div class="leaves" aria-hidden="true"><i></i><i></i></div><button id="unfull" type="button" hidden><svg><use href="#i-x"/></svg><span class="off">Leave full screen</span></button></div>
+  <div class="inside">
+    <section class="about">
+      <div><p class="big" id="f-line"></p><p id="f-about"></p><p class="quiet" id="f-plays"></p></div>
+      <dl id="f-keys"></dl>
+    </section>
+    <section id="asks" hidden><h2>I’d like to know</h2><div class="askrow"></div></section>
+    <section class="letters">
+      <div class="lethead"><h2>Notes under this door</h2><button class="btn hot" id="writenote2" type="button">Leave a note</button></div>
+      <div id="f-notes"></div>
+      <button type="button" class="btn older" id="f-older" hidden>Show older notes</button>
+    </section>
+    <section id="log" hidden><h2>What has changed</h2><ol></ol></section>
+  </div>
+</main>
+
+<!-- ───────── noticeboard: every note, every game ───────── -->
+<main id="board" hidden>
+  <div class="bar"><a class="tool" href="#"><svg><use href="#i-back"/></svg><span>Outside</span></a><h1>Noticeboard</h1></div>
+  <div class="cork">
+    <section id="frontdesk" hidden aria-label="Front desk">
+      <div><h2 id="d-title"></h2><p class="quiet" id="d-more" hidden>The 100 oldest are shown first. More appear as you go.</p><p class="quiet" id="d-weak" hidden>Your maker's key is short. Set a longer one with pnpm run key.</p></div>
+      <div class="rules"><label class="tick"><input type="checkbox" id="d-hold"> I read notes before they go up</label><label class="tick"><input type="checkbox" id="d-open"> Take new notes</label></div>
+      <div class="inrow"><button type="button" class="btn" id="d-sweep" hidden>Throw away all waiting</button><button type="button" class="link" id="d-out">Lock up</button></div>
+    </section>
+    <div class="sieve">
+      <label>Game <select id="b-game"></select></label>
+      <label>Show <select id="b-show"><option value="">Everything</option><option value="broke">It broke</option><option value="idea">Ideas</option><option value="love">Loved it</option><option value="list">On the list</option><option value="fixed">Fixed</option><option value="wait" id="b-wait" hidden>Waiting for me</option></select></label>
+      <label>Order <select id="b-sort"><option value="new">Newest first</option><option value="up">Most agreed</option></select></label>
+      <button class="btn dark" id="fixlist" type="button" hidden>Copy fix list</button>
+    </div>
+    <p class="quiet" id="b-count" role="status"></p>
+    <div id="b-notes"></div>
+    <button type="button" class="btn older" id="b-older" hidden>Show older notes</button>
+  </div>
+</main>
+
+<!-- ───────── moving a game in ───────── -->
+<main id="movein" hidden>
+  <div class="bar"><a class="tool" href="#"><svg><use href="#i-back"/></svg><span>Outside</span></a><h1>Move a game in</h1></div>
+  <div class="van">
+    <div id="m-closed" hidden><p class="big">Only I have the keys.</p><p id="m-why"></p><form id="m-key" hidden><label for="m-secret">Maker's key</label><div class="inrow"><input id="m-secret" type="password" autocomplete="current-password"><button class="btn dark">Unlock</button></div><p class="err" id="m-keyerr" role="alert"></p></form></div>
+    <div id="m-open" hidden>
+      <label class="drop" id="m-drop"><input type="file" id="m-file" accept=".html,.htm,.zip"><b>Drop the game here</b><span>One .html file, or a .zip with an index.html in it. Click to choose.</span></label>
+      <p class="err" id="m-err" role="alert"></p>
+      <form id="m-form" hidden>
+        <div class="m-look"><div id="m-try"></div><div class="inrow"><button class="btn" type="button" id="m-snap">Take the picture</button><button class="btn" type="button" id="m-film">Film 4 seconds</button><label class="btn">Use an image<input type="file" id="m-img" accept="image/*" class="off"></label></div><p class="quiet">Play until it looks good, then take the picture. That is what people see through the window.</p><div class="m-window"><img id="m-cover" alt="" hidden><video id="m-clip" muted loop playsinline hidden></video><span>No picture yet</span></div></div>
+        <div class="m-facts">
+          <label>This is <select id="m-which"></select></label>
+          <label id="m-newlab" hidden>What changed<textarea id="m-change" rows="3" placeholder="Fixed the lift that got stuck on hour three."></textarea></label>
+          <label>Name<input id="m-name" maxlength="40" required></label>
+          <label>One line<input id="m-line" maxlength="90" placeholder="What you do, in one sentence"></label>
+          <label>About<textarea id="m-about" rows="5" maxlength="700"></textarea></label>
+          <label>Controls, one per line<textarea id="m-keys" rows="4" placeholder="Arrows: move&#10;Space: jump"></textarea></label>
+          <label>A question for players<input id="m-q" maxlength="120" placeholder="Where did you stop?"></label>
+          <label>Answers, with commas between<input id="m-a" maxlength="160" placeholder="Level 1, Level 2, I finished it"></label>
+          <button class="btn hot" id="m-go">Hand over the keys</button>
+          <p class="quiet" id="m-say" role="status"></p>
+        </div>
+      </form>
+      <section id="m-list"><h2>Who lives here</h2><ul></ul></section>
+    </div>
+  </div>
+</main>
+
+<!-- ───────── the slip you push under a door ───────── -->
+<dialog id="slip" aria-labelledby="s-title">
+  <form method="dialog" id="s-form">
+    <div class="s-top"><h2 id="s-title">A note for me</h2><button type="button" id="s-x" aria-label="Close"><svg><use href="#i-x"/></svg></button></div>
+    <div class="kinds" role="radiogroup" aria-label="What kind of note"><label><input type="radio" name="kind" value="broke" id="k-broke"><span>It broke</span></label><label><input type="radio" name="kind" value="idea" id="k-idea" checked><span>An idea</span></label><label><input type="radio" name="kind" value="love" id="k-love"><span>Loved it</span></label></div>
+    <label class="off" for="s-text">Your note</label>
+    <textarea id="s-text" rows="5" maxlength="1500"></textarea>
+    <div id="s-shot" hidden><p>Your screen just now. Press on it to point at something.</p><div class="shot"><img alt="What was on screen"><i hidden></i></div><label class="tick"><input type="checkbox" id="s-with" checked> Send the picture too</label></div>
+    <label class="s-name">Your name, if you like<input id="s-name" maxlength="30" autocomplete="nickname"></label>
+    <button class="btn hot" id="s-send">Slip it under the door</button>
+    <p class="quiet" id="s-fine"></p>
+  </form>
+  <div id="s-done" hidden><h2></h2><p></p><pre id="s-copytext" hidden></pre><div class="inrow"><button class="btn hot" type="button" id="s-copy" hidden>Copy the note</button><button class="btn" type="button" id="s-close">Back to the game</button></div></div>
+</dialog>
+
+<script src="store.js"></script>
+<script src="app.js"></script>
+<script src="movein.js"></script>
+</body>
+</html>

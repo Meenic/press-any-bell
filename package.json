@@ -1,0 +1,6 @@
+{
+  "name": "press-any-bell",
+  "private": true,
+  "scripts": { "dev": "wrangler dev", "deploy": "wrangler deploy", "key": "wrangler secret put MAKER_KEY" },
+  "devDependencies": { "wrangler": "^4.0.0" }
+}
