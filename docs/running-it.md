@@ -16,6 +16,8 @@ pnpm run key
 The last command asks for your maker's key. Pick something long; it is what lets you reply to notes and move games in.
 `pnpm run deploy` prints your address. Keep the `run`: plain `pnpm deploy` is a different, built-in pnpm command. To use your own domain, add it to the Worker in the Cloudflare dashboard.
 
+Put your address in the two `og:` tags that have one, at the top of `public/index.html`, and deploy again. Shared links get their picture from there.
+
 ## When a lot of people come
 
 **Already taken care of**
@@ -62,6 +64,7 @@ Take a picture or film four seconds, and press *Hand over the keys*. Pick "A new
 | File | What it does |
 | --- | --- |
 | `public/index.html`, `site.css` | the building |
+| `public/share.png` | the picture people see when a link is shared. Give a new one a new file name, because some sites keep the old one |
 | `public/app.js` | doorbells, game pages, notes, noticeboard |
 | `public/movein.js` | dropping a game in, unpacking zips, taking pictures |
 | `public/store.js` | talks to whichever database is behind the page |
