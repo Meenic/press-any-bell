@@ -70,6 +70,7 @@ Take a picture or film four seconds, and press *Hand over the keys*. Pick "A new
 | `public/store.js` | talks to whichever database is behind the page |
 | `public/_headers` | security rules the browser follows. If you add a script or font from a new site to the building itself, allow it here. Games are not affected |
 | `public/preview.html` | the small page a game is tried on in before it moves in |
+| `public/games/*/snd/` | short cuts of real recordings, all CC0 or public domain: [rain](https://bigsoundbank.com/rain-on-concrete-s1289.html), [rain on a window](https://opengameart.org/content/rain-on-window-loop), [fire](https://bigsoundbank.com/fireplace-1-s0030.html), [filling a bath](https://bigsoundbank.com/fill-bathtub-s0175.html), [a sink](https://bigsoundbank.com/gurgling-sink-3-s1028.html), [steam](https://bigsoundbank.com/pressure-cooker-s0805.html), [sizzle](https://commons.wikimedia.org/wiki/File:Water_vaporizing_on_hot_stones.ogg) |
 | `server/worker.js` | the server and its database |
 | `pnpm-workspace.yaml` | lets pnpm run the build scripts of `esbuild` and `workerd`, which wrangler needs |
 

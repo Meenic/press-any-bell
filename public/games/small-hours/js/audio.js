@@ -1,8 +1,45 @@
 'use strict';
-/* Everything you hear is synthesised here. The floorboards, the birds, the ghost and the score share one seven-note tune. */
+/* Everything but the recordings in snd/ is synthesised here. The floorboards, the birds, the ghost and the score share one seven-note tune. */
 const NOTES = [60, 62, 64, 67, 69, 72, 74, 76, 79, 81, 84];     // the eleven floorboards
 const TUNE = [4, 7, 6, 5, 6, 3, 4];                               // A E D C D G A
 const mf = m => 440 * Math.pow(2, (m - 69) / 12);
+/* Real recordings: how many seconds repeat, after .15 s of lead-in. 0 plays once. */
+const REC = { fire: 24, pour: 10, drain: 11, steam: 10, sizzle: 0 };
+/* Wind, air and splash, drawn once into stereo buffers with no hiss in them. */
+const nature = (() => {
+  const TAU = Math.PI * 2, SIN = Float32Array.from({ length: 4096 }, (_, i) => Math.sin(i / 4096 * TAU)), rr = (a, b) => a * Math.pow(b / a, Math.random());
+  /* a slow curve, 0 to 1, that meets itself at the loop point; k = turns per loop */
+  const drift = (...k) => u => { let s = 0; k.forEach((q, i) => s += Math.sin(TAU * q * u + i * 2.4 + 1)); return Math.min(1, Math.max(0, .5 + s / k.length * .8)); };
+  /* a soft hollow "hoo", filtered twice so no hiss is left; fn(u) gives [frequency, q, gain] */
+  const hoo = (d, sr, fn) => {
+    const n = d.length, w = new Float32Array(n); for (let i = 0; i < n; i++) w[i] = Math.random() * 2 - 1; let p = 0, q = 0, P = 0, O = 0;
+    for (let s = -8192; s < n; s += 64) {      // starts early, so the seam is already ringing
+      const o = (s + n) % n, [f, Q, G] = fn(o / n), g = Math.tan(Math.PI * f / sr), k = 1 / Q, a = 1 / (1 + g * (g + k)), b = g * a, c = g * b;
+      for (let j = o, e = Math.min(n, o + 64); j < e; j++) { let x = w[j] - q, y = a * p + b * x, z = q + b * p + c * x; p = 2 * y - p; q = 2 * z - q; x = y * k - O; y = a * P + b * x; z = O + b * P + c * x; P = 2 * y - P; O = 2 * z - O; if (s >= 0) d[j] += G * k * y; }
+    }
+  };
+  /* one damped ring, somewhere left to right */
+  const ring = (ch, sr, at, f, dec, v, rise) => {
+    const [L, R] = ch, n = L.length, m = Math.min(n, Math.log(Math.max(2, v / .002)) / dec * sr | 0), pan = Math.random(), l = v * Math.sqrt(1 - pan), r = v * Math.sqrt(pan), k = Math.exp(-dec / sr); let j = Math.floor(at * n) % n, ph = 0, e = 1, w = f / sr * 4096; const dw = w * rise * dec / sr;
+    for (let i = 0; i < m; i++) { const y = SIN[ph & 4095] * e; L[j] += y * l; R[j] += y * r; e *= k; ph += w; w += dw; if (++j === n) j = 0; }
+  };
+  const near = e => Math.sqrt(e / (Math.random() + e));      // few close and loud, many far and faint
+  const many = (n, fn) => { for (let i = 0; i < n; i++) fn(Math.random(), i); };
+  const bubble = (ch, sr, at, f, v) => ring(ch, sr, at, f, .043 * f + .0014 * Math.pow(f, 1.5), v, Math.random() < .6 ? .1 : .02);
+  const KIND = {      // seconds, sample rate, loudness, how to draw it
+    wind: [17, 24000, .15, (ch, sr) => {
+      const g = drift(1, 2, 3, 5), h = drift(1, 3, 4, 7); ch.forEach((d, c) => {      // the right ear hears each gust a little later
+        const G = u => g(u - c * .012), H = u => h(u - c * .012); hoo(d, sr, u => [115 + 60 * G(u), 2.5, .5 + 1.4 * G(u)]); hoo(d, sr, u => [215 + 125 * G(u), 4.5, .12 + 1.7 * G(u) ** 1.6]); hoo(d, sr, u => [370 + 160 * H(u), 7, .5 * H(u) ** 2.5]);
+      });
+    }],
+    air: [8, 24000, .2, (ch, sr) => { const f = drift(7, 11, 17), g = drift(1, 3, 5); ch.forEach((d, c) => { const F = u => f(u + c * .37); hoo(d, sr, u => [170 + 50 * g(u), 2.5, .5 + F(u)]); hoo(d, sr, u => [310 + 130 * g(u), 4.5, .4 + F(u)]); }); }],
+    splash: [1.5, 32000, .028, (ch, sr) => { many(16, t => bubble(ch, sr, t * .05, rr(260, 900), rr(.5, 1))); many(110, r => { const t = r ** 1.7 * .9; bubble(ch, sr, (.02 + t) / 1.5, rr(550, 2500), .8 * near(.1) * Math.exp(-t * 3)); }); }],
+  };
+  return (ac, name) => {
+    const [secs, sr, rms, fill] = KIND[name], b = ac.createBuffer(2, secs * sr, sr), ch = [b.getChannelData(0), b.getChannelData(1)]; fill(ch, sr);
+    let s = 0; for (const d of ch) for (let i = 0; i < d.length; i++) s += d[i] * d[i]; s = rms / Math.sqrt(s / 2 / ch[0].length); for (const d of ch) for (let i = 0; i < d.length; i++) d[i] *= s; return b;
+  };
+})();
 const Snd = {
   ac: null, on: false, mv: .8, sv: .9, loops: {}, layers: { box: 0, pad: 0, tick: 0, bass: 0, harp: 0, flute: 0, all: 0 }, tgt: { box: .5, pad: .4, tick: 0, bass: 0, harp: 0, flute: 0, all: 0 }, duck: 0, tiny: 0, flip: 0, ghost: 0, pos: 0, next: 0,
   init(ctx) {
@@ -14,12 +51,13 @@ const Snd = {
     this.rev = a.createConvolver(); this.rev.buffer = ir; const rg = a.createGain(); rg.gain.value = .9; this.rev.connect(rg); rg.connect(this.lp);
     this.ms = a.createGain(); this.ms.gain.value = .4; this.mus.connect(this.ms); this.ms.connect(this.rev); this.ss = a.createGain(); this.ss.gain.value = .16; this.sfx.connect(this.ss); this.ss.connect(this.rev);
     const nb = a.createBuffer(1, a.sampleRate * 2, a.sampleRate), nd = nb.getChannelData(0); for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1; this.nb = nb;
-    this.loop('wind', 'bandpass', 420, .9); this.loop('fire', 'lowpass', 260, .4); this.loop('pour', 'bandpass', 1500, .5); this.loop('drain', 'bandpass', 380, 2.2); this.loop('steam', 'highpass', 3800, .3); this.loop('air', 'bandpass', 700, .6);
+    for (const n in REC) fetch('snd/' + n + '.mp3').then(r => r.arrayBuffer()).then(b => a.decodeAudioData(b)).then(b => { this.wild[n] = b; }).catch(() => { });
+    for (const n of ['wind', 'fire', 'pour', 'drain', 'steam', 'air']) { const g = a.createGain(); g.gain.value = 0; g.connect(this.sfx); this.loops[n] = { g, v: 0, idle: 1 }; }
     const po = a.createOscillator(); po.type = 'sawtooth'; po.frequency.value = 26; const pf = a.createBiquadFilter(); pf.type = 'lowpass'; pf.frequency.value = 190; const pg = a.createGain(); pg.gain.value = 0; const pa = a.createGain(); pa.gain.value = .6; const pl = a.createOscillator(); pl.frequency.value = .55; const plg = a.createGain(); plg.gain.value = .35; pl.connect(plg); plg.connect(pa.gain); po.connect(pf); pf.connect(pa); pa.connect(pg); pg.connect(this.sfx); po.start(); pl.start(); this.loops.purr = { g: pg, v: 0 };
     this.on = true; this.next = a.currentTime + .15; this.pos = 0;
   },
-  loop(n, type, f, q) { const a = this.ac, s = a.createBufferSource(); s.buffer = this.nb; s.loop = true; const b = a.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = q; const g = a.createGain(); g.gain.value = 0; s.connect(b); b.connect(g); g.connect(this.sfx); s.start(0, Math.random()); this.loops[n] = { g, b, v: 0 }; },
-  setLoop(n, v) { const l = this.loops[n]; if (l && Math.abs(l.v - v) > .004) { l.v = v; l.g.gain.setTargetAtTime(v, this.ac.currentTime, .18); } },
+  wild: {}, play(n) { const s = this.ac.createBufferSource(), r = REC[n]; s.buffer = this.wild[n] || (r === undefined ? this.wild[n] = nature(this.ac, n) : null); if (r) { s.loopStart = .15; s.loopEnd = .15 + r; } s.start(); return s; },
+  setLoop(n, v) { const l = this.loops[n]; if (!l || Math.abs(l.v - v) <= .004) return; if (l.idle) { if (REC[n] && !this.wild[n]) return; l.idle = 0; const s = this.play(n); s.loop = true; s.connect(l.g); } l.v = v; l.g.gain.setTargetAtTime(v, this.ac.currentTime, .18); },
   tone(f, t0, d, v, type = 'sine', o = {}) { // enveloped oscillator
     if (!this.on) return; const a = this.ac, os = a.createOscillator(), g = a.createGain(), t = Math.max(a.currentTime, t0); os.type = type; os.frequency.setValueAtTime(f, t); if (o.to) os.frequency.exponentialRampToValueAtTime(Math.max(20, o.to), t + (o.td || d)); if (o.vib) { const l = a.createOscillator(), lg = a.createGain(); l.frequency.value = o.vib; lg.gain.value = f * (o.vd || .006); l.connect(lg); lg.connect(os.frequency); l.start(t); l.stop(t + d + .1); }
     if (!o.bus) v *= this.k; const at = o.a ?? .004; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + at); if (o.sus) { g.gain.setValueAtTime(v, t + Math.max(at, d - (o.rel || .3))); g.gain.linearRampToValueAtTime(0, t + d); } else g.gain.exponentialRampToValueAtTime(.0004, t + d);
@@ -50,11 +88,11 @@ const Snd = {
       case 'clunk': T(130, t, .2, .34, 'square', { to: 62, lp: 900 }); N(t, .07, .32, 'bandpass', 1200, 2); T(1500, t, .3, .04, 'sine'); N(t + .13, .06, .2, 'bandpass', 700, 2); T(88, t + .13, .3, .3, 'sine', { to: 48 }); break;
       case 'creak': for (let i = 0; i < 9; i++) T(170 + i * 13 + rnd(20), t + i * .055, .06, .04, 'sawtooth', { lp: 900, q: 5 }); break;
       case 'lit': N(t, .35, .12, 'bandpass', 1300, .8, { to: 3400 }); T(240, t, .3, .06, 'sine', { to: 420 }); break;
-      case 'sizzle': N(t, 1.3, .1, 'highpass', 4600, .5, { a: .1 }); break;
+      case 'sizzle': { const g = this.ac.createGain(); g.gain.value = .15; this.play('sizzle').connect(g); g.connect(this.sfx); break; }
       case 'whoosh': N(t, .9, .22, 'bandpass', 300, .8, { to: 2200, a: .25 }); break;
       case 'hand': N(t, 1.1, .3, 'lowpass', 160, .8, { to: 700, a: .5 }); T(46, t, 1.1, .3, 'sine', { a: .3, to: 58 }); break;
       case 'roar': N(t, 1.7, .4, 'lowpass', 220, .6, { to: 1600, a: .3 }); T(60, t, 1.4, .3, 'sine', { a: .2, to: 90 }); break;
-      case 'splash': N(t, .5, .2 * v, 'bandpass', 900, .7, { to: 2600 }); T(300, t, .18, .07 * v, 'sine', { to: 90 }); break;
+      case 'splash': { const g = this.ac.createGain(); g.gain.value = v; this.play('splash').connect(g); g.connect(this.sfx); T(300, t, .18, .07 * v, 'sine', { to: 90 }); break; }
       case 'plop': T(260, t, .1, .1 * v, 'sine', { to: 620 }); break;
       case 'stitch': N(t, .012, .03, 'highpass', 5400, 1); break;
       case 'tug': T(330, t, .12, .04, 'triangle', { to: 500 }); break;
@@ -83,7 +121,6 @@ const Snd = {
       case 'eat': for (let i = 0; i < 5; i++) N(t + i * .17, .05, .09, 'bandpass', 900 + rnd(400), 2); break;
     }
   },
-  crackle(v) { if (this.on && Math.random() < .16 * v) this.noise(this.ac.currentTime, .012 + rnd(.02), .05 + rnd(.12) * v, 'bandpass', 1400 + rnd(2600), 3); },
   /* ---- score: a sixteen-bar waltz that gathers players as the room wakes ---- */
   music() {
     if (!this.on) return; const a = this.ac, L = this.layers, spb = 60 / 86 / 2; if (this.duck > 0) this.duck--; const dk = this.duck > 0 ? .22 : 1; this.dk = lerp(this.dk ?? 1, dk, .06);

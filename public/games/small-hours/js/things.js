@@ -138,7 +138,7 @@ function updWorld() {
   if (S.door > .9 && surfF() < 240 && surfF() > 213 && T % 2 === 0) puff(187, rnd(208, 213), rnd(-1, -.4), 0, pick([P.blue4, P.blue5, P.blue3]), 46, 'c', { g: .055, w: 2 }); // the flood finds the little door as well
   for (let i = 0; i < BOARDS; i++) boardGlow[i] *= .955; for (let i = 0; i < 5; i++) wireV[i] *= .965; if (fx.rumble > 0) fx.rumble--; if (fx.flip > 0) fx.flip = Math.max(0, fx.flip - .03); if (fx.flash > 0) fx.flash *= .95; if (fx.iris > 0) fx.iris = Math.max(0, fx.iris - .02);
   fx.titleA = clamp((fx.titleA || 0) + (fx.title ? .009 : -.03), 0, 1); for (const k in tm.boltK) if (tm.boltK[k] > 0) tm.boltK[k] = Math.max(0, tm.boltK[k] - .012); for (const k in markT) if (markT[k] > 0) markT[k]--; if (sparkT > 0) sparkT = Math.max(0, sparkT - .02);
-  if (S.stove && S.vol < .2 && T % 5 === 0) Snd.crackle(1); if (steamOn() && T % 4 === 0) puff(338 + rnd(-3, 5), 182, rnd(-.12, .18), rnd(-1.4, -.8), pick([P.cream3, P.cream4, P.wall5]), 96, 'c', { g: .002 });
+  if (steamOn() && T % 4 === 0) puff(338 + rnd(-3, 5), 182, rnd(-.12, .18), rnd(-1.4, -.8), pick([P.cream3, P.cream4, P.wall5]), 96, 'c', { g: .002 });
   const cd = item('candle'); if (cd.sc === 1 && cd.lit && cd.st !== 'hand' && night() && S.view === 0 && S.warm >= 1 && Math.abs((cd.st === 'held' ? pl.x : cd.x) - 240) < 120 && !S.signal && S.phase === 'play') { S.sigT = (S.sigT || 0) + 1; if (S.sigT > 100) { S.signal = 1; Snd.fx('signal'); secret('signal'); } }
   if (pl.size === 't' && has('candle', -1) && pl.carry.lit && pl.y > 246 && Math.abs(pl.x - 312) < 26) secret('cave');
   if (pl.size === 't' && pl.y > 247) sayOnce('underT', { soft: 1 }); if (pl.size === 't' && pl.y < 19 && pl.x < 456) sayOnce('voidT', { soft: 1 });

@@ -1123,10 +1123,29 @@ function drawValley(ctx,t,st,o={}){const px=o.px||0;ctx.drawImage(valleyCanvas(s
 }
 
 /* ============================================================
-   Sound. Plucked strings are Karplus-Strong; everything else is
-   small synthesis. One theme, "The Lamp in the Window", is heard
-   in every track, in different weather.
+   Sound. Rain and fire are recordings, plucked strings are
+   Karplus-Strong, everything else is small synthesis. One theme,
+   "The Lamp in the Window", is heard in every track, in different
+   weather.
    ============================================================ */
+/* The wind, drawn once into a seamless stereo loop: a low "hoo", filtered twice so no hiss is left. */
+const windLoop = (ac, rms) => {
+  const TAU = Math.PI * 2, sr = 24000, n = 17 * sr, b = ac.createBuffer(2, n, sr), ch = [b.getChannelData(0), b.getChannelData(1)]; let s = 0;
+  /* a slow curve, 0 to 1, that meets itself at the loop point; k = turns per loop */
+  const drift = (...k) => u => { let s = 0; k.forEach((q, i) => s += Math.sin(TAU * q * u + i * 2.4 + 1)); return Math.min(1, Math.max(0, .5 + s / k.length * .8)); };
+  /* fn(u) gives [frequency, q, gain] */
+  const hoo = (d, fn) => {
+    const w = new Float32Array(n); for (let i = 0; i < n; i++) w[i] = Math.random() * 2 - 1; let p = 0, q = 0, P = 0, O = 0;
+    for (let s = -8192; s < n; s += 64) {      // starts early, so the seam is already ringing
+      const o = (s + n) % n, [f, Q, G] = fn(o / n), g = Math.tan(Math.PI * f / sr), k = 1 / Q, a = 1 / (1 + g * (g + k)), b = g * a, c = g * b;
+      for (let j = o, e = Math.min(n, o + 64); j < e; j++) { let x = w[j] - q, y = a * p + b * x, z = q + b * p + c * x; p = 2 * y - p; q = 2 * z - q; x = y * k - O; y = a * P + b * x; z = O + b * P + c * x; P = 2 * y - P; O = 2 * z - O; if (s >= 0) d[j] += G * k * y; }
+    }
+  };
+  const g = drift(1, 2, 3, 5), h = drift(1, 3, 4, 7); ch.forEach((d, c) => {      // the right ear hears each gust a little later
+    const G = u => g(u - c * .012), H = u => h(u - c * .012); hoo(d, u => [115 + 60 * G(u), 2.5, .5 + 1.4 * G(u)]); hoo(d, u => [215 + 125 * G(u), 4.5, .12 + 1.7 * G(u) ** 1.6]); hoo(d, u => [370 + 160 * H(u), 7, .5 * H(u) ** 2.5]);
+  });
+  for (const d of ch) for (let i = 0; i < n; i++) s += d[i] * d[i]; s = rms / Math.sqrt(s / 2 / n); for (const d of ch) for (let i = 0; i < n; i++) d[i] *= s; return b;
+};
 const Snd=(()=>{
   let ac=null,master,mus,sfx,amb,rev,wet,ready=false;const o={music:.7,sfx:.85,mute:false};const ks={};let noiseB=null;
   const mtof=m=>440*Math.pow(2,(m-69)/12);
@@ -1171,8 +1190,12 @@ const Snd=(()=>{
   function play(name,force){want=name;if(!ready||(!force&&cur&&cur.name===name))return;if(cur){const c=cur;c.g.gain.cancelScheduledValues(ac.currentTime);c.g.gain.setTargetAtTime(0,ac.currentTime,.45);c.dead=true;setTimeout(()=>{try{c.g.disconnect();}catch(e){}},3500);cur=null;}if(!name)return;const T=tracks[name],G=ac.createGain();G.gain.value=0;G.gain.setTargetAtTime(T.vol,ac.currentTime+.1,.5);G.connect(mus);cur={name,g:G,T,b:0,t:ac.currentTime+.25};}
   function tick(){if(!cur||ac.state!=='running')return;const q=60/cur.T.bpm;if(cur.t<ac.currentTime-.5)cur.t=ac.currentTime+.05;while(cur.t<ac.currentTime+.35){try{cur.T.f(cur.b,cur.t,q,cur.g);}catch(e){}cur.b=(cur.b+1)%cur.T.beats;cur.t+=q;}}
   /* ---- ambience ---- */
-  const A={};function startAmb(){const mkA=(f,type,Q)=>{const s=ac.createBufferSource();s.buffer=noiseB;s.loop=true;const b=ac.createBiquadFilter();b.type=type;b.frequency.value=f;b.Q.value=Q;const e=ac.createGain();e.gain.value=0;s.connect(b);b.connect(e);e.connect(amb);s.start();return{g:e,f:b};};A.wind=mkA(300,'bandpass',1.4);A.rain=mkA(2600,'highpass',.4);A.fire=mkA(420,'lowpass',.6);A.want={wind:0,rain:0,fire:0};setInterval(()=>{const t=ac.currentTime;A.wind.f.frequency.setTargetAtTime(240+Math.random()*380,t,1.6);A.wind.g.gain.setTargetAtTime(A.want.wind*(.5+Math.random()*.7),t,1.2);A.rain.g.gain.setTargetAtTime(A.want.rain,t,.8);A.fire.g.gain.setTargetAtTime(A.want.fire*(.7+Math.random()*.5),t,.3);if(A.want.fire>.02&&Math.random()<.75){const n=1+Math.random()*3|0;for(let i=0;i<n;i++)noise(t+Math.random()*.7,.018+Math.random()*.03,.05+Math.random()*.22*A.want.fire*4,amb,1200+Math.random()*3400,'bandpass',3);}},700);}
-  const setAmb=w=>{if(A.want)Object.assign(A.want,{wind:0,rain:0,fire:0},w);else A.pre=w;};
+  const wild={},sky={wind:0,howl:0,rain:0,fire:0},A={},WIND={wind:.9,howl:1.45},REC={rain:[9.6,1.8],fire:[24,1.6]};      // speed of each wind; seconds that repeat and loudness of each recording
+  const wildSrc=(k,at=0)=>{const s=ac.createBufferSource();if(REC[k]){s.buffer=wild[k];s.loopStart=.15;s.loopEnd=.15+REC[k][0];}else{s.buffer=wild.wind||(wild.wind=windLoop(ac,.12));s.playbackRate.value=WIND[k];}s.start(0,at);return s;};
+  function startAmb(){for(const k in REC)fetch('snd/'+k+'.mp3').then(r=>r.arrayBuffer()).then(b=>ac.decodeAudioData(b)).then(b=>{wild[k]=b;}).catch(()=>{});
+    setInterval(()=>{const t=ac.currentTime;for(const k in sky){const v=sky[k]*(REC[k]?REC[k][1]:1);if(!A[k]){if(!v||REC[k]&&!wild[k])continue;const s=wildSrc(k);s.loop=true;A[k]=ac.createGain();A[k].gain.value=0;s.connect(A[k]);A[k].connect(amb);A[k].gain.setTargetAtTime(v,t,.8);break;}A[k].gain.setTargetAtTime(WIND[k]?v*(.65+Math.random()*.6):v,t,WIND[k]?1.2:.6);}},700);}
+  /* a storm adds a second, higher voice to the wind */
+  const setAmb=w=>{Object.assign(sky,{wind:0,rain:0,fire:0},w);sky.howl=Math.max(0,sky.wind-.25)*.8;};
   /* ---- effects ---- */
   const FX={
     hover:t=>noise(t,.02,.05,sfx,3200,'bandpass',4),
@@ -1193,7 +1216,7 @@ const Snd=(()=>{
     step:t=>{noise(t,.035,.05,sfx,420+Math.random()*160,'lowpass');},
     snuff:t=>{noise(t,.5,.16,sfx,3200,'highpass',.6,.01,1600);tone('sine',330,t,.5,.05,sfx,.01,.5,.6);},
     light:t=>{noise(t,.16,.16,sfx,1400,'bandpass',.8,.03,3400);bell(81,t+.05,.035,sfx,1.6,.7);},
-    gust:t=>{noise(t,1.5,.3,sfx,300,'bandpass',1.1,.5,900);},
+    gust:t=>{const g=ac.createGain();g.gain.value=0;g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.3,t+.6);g.gain.linearRampToValueAtTime(0,t+2.3);const s=wildSrc('wind',12.1+Math.random()*.6);s.connect(g);g.connect(sfx);s.stop(t+2.4);},
     purr:t=>{for(let i=0;i<14;i++)noise(t+i*.05,.035,.09,sfx,130,'lowpass',2);},meow:t=>{const os=tone('sawtooth',520,t,.26,.035,sfx,.05,.12,.2);os.frequency.linearRampToValueAtTime(760,t+.1);os.frequency.linearRampToValueAtTime(430,t+.32);},hiss:t=>noise(t,.5,.2,sfx,5200,'highpass',.7,.05),
     drop:t=>{drum(t,.24,sfx,150,.08);noise(t,.03,.12,sfx,1600,'bandpass',2);},whoosh:t=>noise(t,.22,.16,sfx,500,'bandpass',.9,.08,2600),
     knell:t=>{bell(50,t,.3,sfx,5,1);bell(57,t+.02,.1,sfx,4,1);},heart:t=>{drum(t,.5,sfx,48,.4);},

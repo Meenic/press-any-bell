@@ -1720,6 +1720,24 @@ const SONGS = {
   4: { bpm: 104, tick: .35, ch: chd('D G A D B:m E:m A:7 A:7 G A Fs:m B:m E:m D A:7 D'), m: mel(`A4 . . . D5 .  G5 . Fs5 . D5 .  Cs5 . . . A4 .  A4 . B4 . D5 .  B4 . . . D5 .  G5 . Fs5 . E5 .  E5 . . . Cs5 .  E5 . . . . .
      B5 . . . G5 .  A5 . G5 . E5 .  A5 . . . Fs5 .  D5 . Fs5 . B5 .  G5 . . . E5 .  Fs5 . E5 . D5 .  Cs5 . E5 . A5 .  D5 . . . . .`) },
 };
+/* The wind, drawn once into a seamless stereo loop: a low "hoo", filtered twice so no hiss is left. */
+const windLoop = (ac, rms) => {
+  const TAU = Math.PI * 2, sr = 24000, n = 17 * sr, b = ac.createBuffer(2, n, sr), ch = [b.getChannelData(0), b.getChannelData(1)]; let s = 0;
+  /* a slow curve, 0 to 1, that meets itself at the loop point; k = turns per loop */
+  const drift = (...k) => u => { let s = 0; k.forEach((q, i) => s += Math.sin(TAU * q * u + i * 2.4 + 1)); return Math.min(1, Math.max(0, .5 + s / k.length * .8)); };
+  /* fn(u) gives [frequency, q, gain] */
+  const hoo = (d, fn) => {
+    const w = new Float32Array(n); for (let i = 0; i < n; i++) w[i] = Math.random() * 2 - 1; let p = 0, q = 0, P = 0, O = 0;
+    for (let s = -8192; s < n; s += 64) {      // starts early, so the seam is already ringing
+      const o = (s + n) % n, [f, Q, G] = fn(o / n), g = Math.tan(Math.PI * f / sr), k = 1 / Q, a = 1 / (1 + g * (g + k)), b = g * a, c = g * b;
+      for (let j = o, e = Math.min(n, o + 64); j < e; j++) { let x = w[j] - q, y = a * p + b * x, z = q + b * p + c * x; p = 2 * y - p; q = 2 * z - q; x = y * k - O; y = a * P + b * x; z = O + b * P + c * x; P = 2 * y - P; O = 2 * z - O; if (s >= 0) d[j] += G * k * y; }
+    }
+  };
+  const g = drift(1, 2, 3, 5), h = drift(1, 3, 4, 7); ch.forEach((d, c) => {      // the right ear hears each gust a little later
+    const G = u => g(u - c * .012), H = u => h(u - c * .012); hoo(d, u => [115 + 60 * G(u), 2.5, .5 + 1.4 * G(u)]); hoo(d, u => [215 + 125 * G(u), 4.5, .12 + 1.7 * G(u) ** 1.6]); hoo(d, u => [370 + 160 * H(u), 7, .5 * H(u) ** 2.5]);
+  });
+  for (const d of ch) for (let i = 0; i < n; i++) s += d[i] * d[i]; s = rms / Math.sqrt(s / 2 / n); for (const d of ch) for (let i = 0; i < n; i++) d[i] *= s; return b;
+};
 const Snd = {
   ctx: null, song: null, pos: 0, dir: 0, layers: 4, volM: .8, volS: .8, next: 0, chord: null,
   init() {
@@ -1738,8 +1756,11 @@ const Snd = {
       this.hv = [0, 1, 2, 3].map(i => { const o = c.createOscillator(), o2 = c.createOscillator(), q = g(.16); o.type = 'triangle'; o2.type = 'sine'; o.detune.value = -5 + i * 3; o2.detune.value = 7 - i * 3; o.connect(q); o2.connect(q); q.connect(this.hold); o.start(); o2.start(); return [o, o2]; });
       const lfo = c.createOscillator(), lg = g(160); lfo.frequency.value = .11; lfo.connect(lg); lg.connect(hf.frequency); lfo.start();
       /* weather, heard only when it can fall */
-      const loop = (f, q, type) => { const s = c.createBufferSource(); s.buffer = nb; s.loop = true; const b = c.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = q; const v = g(.0001); s.connect(b); b.connect(v); v.connect(this.sfx); s.start(0, Math.random()); return v; };
-      this.rain = loop(3400, .5, 'highpass'); this.rain2 = loop(900, .7, 'bandpass'); this.wind = loop(240, 2.2, 'bandpass'); this.next = c.currentTime + .05; this.hush(true);
+      this.wind = g(.0001); this.rain = g(.0001); this.wind.connect(this.sfx); this.rain.connect(this.sfx);
+      const loop = (b, v) => { const s = c.createBufferSource(); s.buffer = b; s.loop = true; s.connect(v); return s; };
+      setTimeout(() => { const s = loop(windLoop(c, .1), this.wind); s.playbackRate.value = .78; s.start(); }, 60);
+      fetch('snd/rain.mp3').then(r => r.arrayBuffer()).then(b => c.decodeAudioData(b)).then(b => { const s = loop(b, this.rain); s.loopStart = .15; s.loopEnd = 14.15; s.start(); }).catch(() => { });
+      this.next = c.currentTime + .05; this.hush(true);
     } catch (e) { this.ctx = null; }
   },
   vols(m, s) { this.volM = m; this.volS = s; if (this.ctx) { this.mus.gain.setTargetAtTime(m, this.ctx.currentTime, .05); this.sfx.gain.setTargetAtTime(s, this.ctx.currentTime, .05); } },
@@ -1749,7 +1770,7 @@ const Snd = {
   flow(dir) { if (dir !== this.dir) { this.dir = dir; if (this.ctx) { this.next = this.ctx.currentTime + .03; this.hush(dir === 0); } } },
   hush(on) {
     if (!this.ctx) return; const wet = this.act === 1; this.to(this.lp.frequency, on ? 260 : 7200, on ? .10 : .05); this.to(this.band.gain, on ? .0001 : .9, on ? .22 : .04); this.to(this.hold.gain, on ? .13 : .03, on ? .5 : .16);
-    this.to(this.rain.gain, on || !wet ? .0001 : .026, on ? .05 : .08); this.to(this.rain2.gain, on || !wet ? .0001 : .02, on ? .05 : .08); this.to(this.wind.gain, on ? .05 : .03, .4);
+    this.to(this.rain.gain, on || !wet ? .0001 : .12, on ? .05 : .08); this.to(this.wind.gain, on ? .05 : .03, .4);
   },
   tick() {
     if (!this.ctx || !this.song || this.ctx.state !== 'running') return; const c = this.ctx, s = this.song, sp = 60 / s.bpm / 2, N = s.m.length;

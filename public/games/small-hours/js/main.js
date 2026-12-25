@@ -25,7 +25,7 @@ function drawMenu() {
 function audioState() {
   if (!Snd.on) return; const b = S.bolts, G = Snd.tgt, gh = ghost.a > .3 || birds.idx > 0, q = gh ? .12 : 1, f = S.phase === 'fly' || S.phase === 'land', t = S.titled; Snd.tiny = pl.size === 't' ? 1 : 0; Snd.flip = S.grav < 0; Snd.sparse = !t && !f;
   G.pad = (t ? .9 : .4) * (gh ? .5 : 1); G.box = (f ? 1 : t ? .85 : .6) * q; G.tick = S.wound && !f ? .6 * q : 0; G.bass = (b.fire ? .9 : 0) * q + (f ? .2 : 0); G.harp = (b.water ? .9 : 0) * q + (f ? .2 : 0); G.flute = (b.air || S.tune && !gh ? .8 : 0) * q; G.all = f ? clamp(.35 + fly.alt / 90, 0, 1) : 0; if (S.phase === 'title') { G.pad = .5; G.box = .5; }
-  Snd.setLoop('wind', f ? .10 : .035 + (1 - S.warm) * .1); if (T % 7 === 0 && Snd.loops.wind) Snd.loops.wind.b.frequency.setTargetAtTime(330 + 190 * Math.sin(T * .004) + 90 * Math.sin(T * .011), Snd.ac.currentTime, .3); Snd.setLoop('air', f ? .05 + fly.v * 3 : 0); Snd.setLoop('fire', S.stove && surfF() > 232 ? .16 : .01); Snd.setLoop('pour', S.pour && tm.pour > 20 ? .24 : 0); Snd.setLoop('drain', S.grate && !S.bolt && S.vol > 0 && S.grav > 0 ? .3 : 0); Snd.setLoop('steam', steamOn() ? .022 : 0);
+  Snd.setLoop('wind', f ? .10 : .035 + (1 - S.warm) * .1); Snd.setLoop('air', f ? .05 + fly.v * 3 : 0); Snd.setLoop('fire', S.stove && surfF() > 232 ? .2 : 0); Snd.setLoop('pour', S.pour && tm.pour > 20 ? .4 : 0); Snd.setLoop('drain', S.grate && !S.bolt && S.vol > 0 && S.grav > 0 ? .22 : 0); Snd.setLoop('steam', steamOn() ? .03 : 0);
   const uw = pl.swim > 0 && wet(pl.y - S.grav * pl.h * .9); Snd.lp.frequency.setTargetAtTime(uw ? 620 : 18000, Snd.ac.currentTime, .12); Snd.music();
 }
 function step() {
