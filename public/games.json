@@ -1,5 +1,22 @@
 [
   {
+    "id": "in-your-stead",
+    "name": "In Your Stead",
+    "flat": 5,
+    "line": "No jump, no sword. You can only trade places.",
+    "about": "A changeling was left in a girl's cradle, and tonight it goes under the hill to give her place back. You can't jump or fight. You swap places, and speed, with stones, boggarts, arrows, wisps and mushrooms to cross gaps, open doors and get past a king. Five chapters, twenty-eight rooms, three endings.",
+    "keys": [["A and D, or arrows", "walk"], ["Click, or Space", "trade places"], ["Hold Space and press an arrow", "pick something else"], ["R", "begin the room again"], ["M or Esc", "the map"]],
+    "plays": "Mouse, keyboard, gamepad or touch",
+    "tone": "#24163a",
+    "cover": "covers/in-your-stead.jpg",
+    "clip": "covers/in-your-stead.mp4",
+    "src": "games/in-your-stead/index.html",
+    "asks": [
+      { "q": "How far under the hill did you get?", "a": ["The Hedge", "The Barrow", "The Mire", "The Court", "The Table"] },
+      { "q": "Which ending did you reach?", "a": ["In Her Stead", "In Nobody's Stead", "In Your Place", "None yet"] }
+    ]
+  },
+  {
     "id": "wicktock",
     "name": "Wicktock",
     "flat": 4,

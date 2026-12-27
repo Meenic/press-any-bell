@@ -16,6 +16,9 @@ It's free and there's no account.
 <td width="33%" valign="top"><img src="public/covers/secondhand-legends.jpg" alt="Secondhand Legends"><br><b>Secondhand Legends</b><br>Keep a shop at the edge of a dangerous valley.</td>
 <td width="33%" valign="top"><img src="public/covers/kandil.jpg" alt="Kandil"><br><b>Kandil</b><br>Dig for colour. Get home before the oil runs out.</td>
 </tr>
+<tr>
+<td width="33%" valign="top"><img src="public/covers/in-your-stead.jpg" alt="In Your Stead"><br><b>In Your Stead</b><br>No jump, no sword. You can only trade places.</td>
+</tr>
 </table>
 
 ## Try it on your computer
