@@ -18,6 +18,7 @@ It's free and there's no account.
 </tr>
 <tr>
 <td width="33%" valign="top"><img src="public/covers/in-your-stead.jpg" alt="In Your Stead"><br><b>In Your Stead</b><br>No jump, no sword. You can only trade places.</td>
+<td width="33%" valign="top"><img src="public/covers/palimpsest.jpg" alt="Palimpsest"><br><b>Palimpsest</b><br>Nations come and go. The land remembers them all.</td>
 </tr>
 </table>
 

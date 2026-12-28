@@ -1,5 +1,22 @@
 [
   {
+    "id": "palimpsest",
+    "name": "Palimpsest",
+    "flat": 6,
+    "line": "Nations come and go. The land remembers them all.",
+    "about": "Lead one nation on a turning globe, or just watch. Drag banners to settle, attack and guard. Lean toward sword, coin or lamp. Answer letters whose answers can come back a lifetime later. Conquered lands keep their old loyalties, and dead nations can return under their old flags.",
+    "keys": [["Drag a banner", "settle, attack or guard"], ["Drag and scroll", "turn the globe, zoom"], ["Space", "pause"], ["1 2 3", "speed"], ["M", "unroll the globe"], ["L", "change what you see"]],
+    "plays": "Mouse and keyboard, or touch. English and Turkish",
+    "tone": "#12333a",
+    "cover": "covers/palimpsest.jpg",
+    "clip": "covers/palimpsest.mp4",
+    "src": "games/palimpsest/index.html",
+    "asks": [
+      { "q": "How did your nation end?", "a": ["It's still standing", "Conquered", "It fell apart", "I only watched"] },
+      { "q": "Was it clear what the banners do?", "a": ["Straight away", "After a while", "Not really"] }
+    ]
+  },
+  {
     "id": "in-your-stead",
     "name": "In Your Stead",
     "flat": 5,
